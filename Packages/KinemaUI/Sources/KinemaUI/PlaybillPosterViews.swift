@@ -975,6 +975,7 @@ struct PlaybillShowDetailView: View {
         )
         let canMark = availability.canMarkWatched
         let entry = episodeCatalogEntry(season: season, episode: episode)
+        let hasLocalMedia = PlaybillLibraryResolver.hasLinkedMedia(for: entry)
         let latestWatch = PlaybillStore.activities(for: episodeID).first
         let repeatCount = PlaybillStore.episodeRepeatWatchCount(
             showTargetID: show.id,
@@ -1024,6 +1025,18 @@ struct PlaybillShowDetailView: View {
 
                 Spacer(minLength: 0)
 
+                if hasLocalMedia {
+                    PlaybillTimelineIconButton(
+                        systemName: "play.fill",
+                        tint: KinemaTheme.accent,
+                        accessibilityLabel: KinemaCopy.playbillPlayInKinema
+                    ) {
+                        _ = PlaybillStore.upsertCatalog(entry)
+                        playShowEntry(entry, viewModel: viewModel)
+                        dismiss()
+                    }
+                }
+
                 if repeatCount > 1 {
                     PlaybillRepeatBadge(count: repeatCount, scale: .row)
                 }
@@ -1034,14 +1047,14 @@ struct PlaybillShowDetailView: View {
                     } label: {
                         Image(systemName: "clock.arrow.circlepath")
                             .foregroundStyle(KinemaTheme.secondaryText)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 36, height: 36)
                     }
                     .buttonStyle(.borderless)
                     .help("View watch history")
                 } else {
                     Image(systemName: canMark ? "circle" : "calendar.badge.clock")
                         .foregroundStyle(canMark ? KinemaTheme.secondaryText.opacity(0.35) : KinemaTheme.brass.opacity(0.8))
-                        .frame(width: 22)
+                        .frame(width: 36, height: 36)
                 }
             }
             .padding(.horizontal, 14)
@@ -1052,6 +1065,15 @@ struct PlaybillShowDetailView: View {
         .id("\(episodeID):history:\(watchHistoryRevision)")
         .accessibilityHint(watched ? "View watch history" : (canMark ? "Mark episode watched" : "This episode has not aired yet"))
         .contextMenu {
+            if hasLocalMedia {
+                Button {
+                    _ = PlaybillStore.upsertCatalog(entry)
+                    playShowEntry(entry, viewModel: viewModel)
+                    dismiss()
+                } label: {
+                    Label(KinemaCopy.playbillPlayInKinema, systemImage: "play.fill")
+                }
+            }
             if watched {
                 Button {
                     episodeHistoryRequest = PlaybillEpisodeHistoryRequest(entry: entry, startAdding: false)

@@ -6,8 +6,19 @@ import KinemaMedia
 public enum PlaybillLibraryResolver {
     /// Cheap play-button check — linked files only, no library walk.
     public static func hasLinkedMedia(for targetID: String) -> Bool {
-        for link in PlaybillStore.mediaLinks(for: targetID) {
-            if resolveMediaURL(mediaID: link.mediaID) != nil { return true }
+        guard let entry = PlaybillStore.entry(for: targetID) else { return false }
+        return hasLinkedMedia(for: entry)
+    }
+
+    /// Cheap play-button check for rows that already have catalog data but may
+    /// not have been persisted yet, such as later series-detail episodes.
+    public static func hasLinkedMedia(for entry: CatalogEntry) -> Bool {
+        for link in PlaybillStore.mediaLinks(for: entry.id) {
+            guard let url = resolveMediaURL(mediaID: link.mediaID) else { continue }
+            if link.confirmedByUser || PlaybillMatcher.fileNameMatchesCatalogEntry(entry, url: url) {
+                return true
+            }
+            PlaybillStore.removeAutomaticMediaLink(mediaID: link.mediaID, targetID: link.targetID)
         }
         return false
     }
@@ -22,6 +33,10 @@ public enum PlaybillLibraryResolver {
         for link in PlaybillStore.mediaLinks(for: targetID) {
             if let url = resolveMediaURL(mediaID: link.mediaID),
                seen.insert(url.standardizedFileURL.path).inserted {
+                guard link.confirmedByUser || PlaybillMatcher.fileNameMatchesCatalogEntry(entry, url: url) else {
+                    PlaybillStore.removeAutomaticMediaLink(mediaID: link.mediaID, targetID: link.targetID)
+                    continue
+                }
                 results.append(PlaybillLocalMedia(
                     url: url,
                     title: displayTitle(for: url)

@@ -578,6 +578,21 @@ public enum PlaybillStore {
         load().mediaLinks.filter { $0.targetID == targetID }
     }
 
+    @discardableResult
+    public static func removeAutomaticMediaLink(mediaID: String, targetID: String? = nil) -> Bool {
+        var db = load()
+        let originalCount = db.mediaLinks.count
+        db.mediaLinks.removeAll { link in
+            link.mediaID == mediaID
+                && !link.confirmedByUser
+                && (targetID == nil || link.targetID == targetID)
+        }
+        guard db.mediaLinks.count != originalCount else { return false }
+        save(db)
+        EventBus.shared.emit(.playbillUpdated)
+        return true
+    }
+
     public static func activity(id: UUID) -> WatchActivity? {
         load().activities.first { $0.id == id }
     }

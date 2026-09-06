@@ -159,6 +159,7 @@ public struct SubtitlePickerSheet: View {
                     id: prefs.preferences.preferredSubtitleLanguage
                 ).id
             }
+            #if !os(tvOS)
             .fileImporter(
                 isPresented: $showFileImporter,
                 allowedContentTypes: Self.subtitleTypes,
@@ -168,6 +169,7 @@ public struct SubtitlePickerSheet: View {
                 pendingLoadURLs = urls
                 showEncodingPicker = true
             }
+            #endif
             .sheet(isPresented: $showEncodingPicker) {
                 EncodingLoadSheet(
                     currentEncodingID: prefs.preferences.subtitleEncodingID,
@@ -208,7 +210,9 @@ public struct SubtitlePickerSheet: View {
         secondaryTracksCard
         onlineSearchCard
         rememberedCard
+        #if !os(tvOS)
         addSubtitlesCard
+        #endif
         syncCard
         layoutCard
         appearanceCard
@@ -361,7 +365,7 @@ public struct SubtitlePickerSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { session.subtitleSpeed },
                     set: { session.setSubtitleSpeed($0) }
@@ -470,7 +474,7 @@ public struct SubtitlePickerSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { Double(prefs.preferences.subtitlePos) },
                     set: { session.setSubtitlePos(Int($0.rounded())) }
@@ -491,7 +495,7 @@ public struct SubtitlePickerSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { Double(prefs.preferences.subtitleFontSize) },
                     set: { session.setSubtitleFontSize(Int($0.rounded())) }
@@ -508,7 +512,7 @@ public struct SubtitlePickerSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { subtitleColorOpacity(prefs.preferences.subtitleColorHex) },
                     set: {
@@ -529,7 +533,7 @@ public struct SubtitlePickerSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { prefs.preferences.subtitleBorderSize },
                     set: { session.setSubtitleBorderSize($0) }
@@ -546,7 +550,7 @@ public struct SubtitlePickerSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { prefs.preferences.subtitleShadowOffset },
                     set: { session.setSubtitleShadowOffset($0) }

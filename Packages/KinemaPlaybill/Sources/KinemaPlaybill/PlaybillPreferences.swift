@@ -2,14 +2,13 @@ import Foundation
 
 @MainActor
 public enum PlaybillPreferencesStore {
-    private static let tmdbAPIKeyKey = "playbill.tmdbAPIKey"
     private static let autoScrobbleKey = "playbill.autoScrobble"
     private static let completionThresholdKey = "playbill.completionThreshold"
     private static let scrobbleStreamsKey = "playbill.scrobbleStreams"
 
     public static var tmdbAPIKey: String {
-        get { UserDefaults.standard.string(forKey: tmdbAPIKeyKey) ?? "" }
-        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: tmdbAPIKeyKey) }
+        get { TMDBCredentialStore.value }
+        set { TMDBCredentialStore.set(newValue) }
     }
 
     public static var isConfigured: Bool {

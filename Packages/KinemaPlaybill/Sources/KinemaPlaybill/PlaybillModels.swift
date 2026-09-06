@@ -620,6 +620,9 @@ public enum PlaybillListSystemKind: String, Codable, Sendable {
 }
 
 public struct PlaybillList: Codable, Identifiable, Sendable, Equatable {
+    public static let trackingID = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+    public static let watchlistID = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
+
     public var id: UUID
     public var name: String
     public var systemKind: PlaybillListSystemKind?
@@ -640,6 +643,13 @@ public struct PlaybillList: Codable, Identifiable, Sendable, Equatable {
         self.systemKind = systemKind
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    public static func canonicalID(for kind: PlaybillListSystemKind) -> UUID {
+        switch kind {
+        case .tracking: trackingID
+        case .watchlist: watchlistID
+        }
     }
 }
 

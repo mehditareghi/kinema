@@ -125,7 +125,7 @@ public struct VideoFiltersSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(value: value, in: range)
+            KinemaSlider(value: value, in: range)
                 .tint(accent)
         }
     }

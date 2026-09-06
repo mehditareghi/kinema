@@ -59,6 +59,12 @@ struct PlayerSideGestureOverlay: View {
     }
 
     var body: some View {
+        #if os(tvOS)
+        // Apple TV uses remote commands and the focused transport controls instead
+        // of touch-only edge pans and double taps.
+        Color.clear
+            .allowsHitTesting(false)
+        #else
         GeometryReader { geo in
             let railInset = min(34, max(22, geo.size.width * 0.04))
             let topDead = chromeVisible ? max(72, geo.safeAreaInsets.top + 56) : 0
@@ -117,10 +123,12 @@ struct PlayerSideGestureOverlay: View {
             pendingSingleTap?.cancel()
             hideIndicatorTask?.cancel()
         }
+        #endif
     }
 
     // MARK: - Taps
 
+    #if !os(tvOS)
     private func doubleTapSeekGesture(width: CGFloat) -> some Gesture {
         SpatialTapGesture(count: 2)
             .onEnded { event in
@@ -131,6 +139,7 @@ struct PlayerSideGestureOverlay: View {
                 viewModel.seekByConfiguredStep(forward: !left)
             }
     }
+    #endif
 
     private func scheduleSingleTapChromeToggle() {
         pendingSingleTap?.cancel()
@@ -147,6 +156,7 @@ struct PlayerSideGestureOverlay: View {
 
     // MARK: - Pan
 
+    #if !os(tvOS)
     private func playerPan(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .local)
             .onChanged { value in
@@ -191,6 +201,7 @@ struct PlayerSideGestureOverlay: View {
                 endPan()
             }
     }
+    #endif
 
     private func beginSeek() {
         hideIndicatorTask?.cancel()

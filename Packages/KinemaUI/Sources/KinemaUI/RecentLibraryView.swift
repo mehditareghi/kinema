@@ -166,9 +166,11 @@ struct RecentLibraryView: View {
                 }
             }
 
+            #if !os(tvOS)
             ShareLink(item: url) {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
+            #endif
 
             if url.isFileURL {
                 Button {

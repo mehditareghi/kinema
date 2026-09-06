@@ -179,6 +179,14 @@ private struct ContinuousSpeedSlider: View {
     }
 
     var body: some View {
+        #if os(tvOS)
+        KinemaSlider(
+            value: $speed,
+            in: range,
+            step: 0.05,
+            onEditingChanged: onEditingChanged
+        )
+        #else
         // Fixed height participates in the row’s center alignment with icons.
         // Track sits on that center line; label hangs below the thumb.
         Color.clear
@@ -219,8 +227,10 @@ private struct ContinuousSpeedSlider: View {
                 }
                 .frame(height: 28)
             }
+        #endif
     }
 
+    #if !os(tvOS)
     private func dragGesture(usable: CGFloat, span: Double) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -243,4 +253,5 @@ private struct ContinuousSpeedSlider: View {
                 onEditingChanged(false)
             }
     }
+    #endif
 }

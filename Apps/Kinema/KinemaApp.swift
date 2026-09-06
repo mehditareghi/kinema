@@ -10,7 +10,9 @@ import KinemaSharing
 @main
 struct KinemaApp: App {
     @State private var viewModel = PlayerViewModel()
+    #if os(macOS)
     @Environment(\.openWindow) private var openWindow
+    #endif
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -27,6 +29,7 @@ struct KinemaApp: App {
                     _ = SubtitleFontRegistry.prepare()
                     // Defer library I/O and Wi‑Fi so the first frame can paint.
                     Task { @MainActor in
+                        PlaybillCloudSync.shared.start()
                         _ = PlaybillStore.repairWatchedSeriesTracking()
                         _ = PlaybillStore.demoteIncompleteCompletedShows(notify: false)
                         LibraryRootStore.shared.prepareLibraryServices()
@@ -37,6 +40,7 @@ struct KinemaApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         Task { @MainActor in
+                            PlaybillCloudSync.shared.syncNow()
                             LibraryRootStore.shared.handleAppBecameActive()
                             WiFiSharingServer.shared.refreshAddress()
                         }

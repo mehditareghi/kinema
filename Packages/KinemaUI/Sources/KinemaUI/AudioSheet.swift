@@ -111,7 +111,7 @@ public struct AudioSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { session.info.volume },
                     set: { session.setVolume($0) }
@@ -168,7 +168,7 @@ public struct AudioSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { preferences.preferences.audioEqualizerPreamp },
                     set: { value in
@@ -188,7 +188,7 @@ public struct AudioSheet: View {
                         .font(KinemaType.timecode)
                         .frame(width: 36, alignment: .leading)
                         .foregroundStyle(.secondary)
-                    Slider(
+                    KinemaSlider(
                         value: Binding(
                             get: {
                                 let bands = preferences.preferences.audioEqualizerBands
@@ -297,7 +297,7 @@ public struct AudioSheet: View {
                         .font(KinemaType.timecode)
                         .foregroundStyle(.secondary)
                 }
-                Slider(
+                KinemaSlider(
                     value: Binding(
                         get: { preferences.preferences.audioStereoWidenerAmount },
                         set: {
@@ -323,7 +323,7 @@ public struct AudioSheet: View {
                         .font(KinemaType.timecode)
                         .foregroundStyle(.secondary)
                 }
-                Slider(
+                KinemaSlider(
                     value: Binding(
                         get: { preferences.preferences.audioSpatializerAmount },
                         set: {
@@ -390,7 +390,7 @@ public struct AudioSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            KinemaSlider(
                 value: Binding(
                     get: { preferences.preferences.audioPitchScale },
                     set: {
@@ -448,7 +448,7 @@ public struct AudioSheet: View {
                     .font(KinemaType.timecode)
                     .foregroundStyle(.secondary)
             }
-            Slider(value: value, in: range)
+            KinemaSlider(value: value, in: range)
                 .tint(accent)
         }
     }

@@ -1209,11 +1209,30 @@ public enum PlaybillStore {
     }
 
     private static func ensureSystemLists(in database: inout PlaybillDatabase) {
-        if !database.lists.contains(where: { $0.systemKind == .tracking }) {
-            database.lists.append(PlaybillList(name: "Tracking", systemKind: .tracking))
+        for (kind, name) in [(PlaybillListSystemKind.tracking, "Tracking"), (.watchlist, "Watchlist")] {
+            let canonicalID = PlaybillList.canonicalID(for: kind)
+            let existing = database.lists.filter { $0.systemKind == kind }
+            let oldIDs = Set(existing.map(\.id))
+            if !oldIDs.isEmpty {
+                for index in database.listItems.indices where oldIDs.contains(database.listItems[index].listID) {
+                    database.listItems[index].listID = canonicalID
+                }
+            }
+            let createdAt = existing.map(\.createdAt).min() ?? Date()
+            let updatedAt = existing.map(\.updatedAt).max() ?? createdAt
+            database.lists.removeAll { $0.systemKind == kind }
+            database.lists.append(PlaybillList(
+                id: canonicalID,
+                name: name,
+                systemKind: kind,
+                createdAt: createdAt,
+                updatedAt: updatedAt
+            ))
         }
-        if !database.lists.contains(where: { $0.systemKind == .watchlist }) {
-            database.lists.append(PlaybillList(name: "Watchlist", systemKind: .watchlist))
+
+        var seenListItems = Set<String>()
+        database.listItems = database.listItems.filter { item in
+            seenListItems.insert("\(item.listID.uuidString)|\(item.targetID)").inserted
         }
     }
 
@@ -1522,8 +1541,10 @@ public enum PlaybillStore {
     private static func save(
         _ database: PlaybillDatabase,
         invalidateDerivedCaches: Bool = true,
-        pruneWatchlist: Bool = true
+        pruneWatchlist: Bool = true,
+        scheduleCloudSync: Bool = true
     ) {
+        let previous = memoryCache
         var database = database
         ensureSystemLists(in: &database)
         if pruneWatchlist {
@@ -1536,10 +1557,18 @@ public enum PlaybillStore {
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(database) else { return }
         try? data.write(to: url, options: .atomic)
+        if scheduleCloudSync {
+            PlaybillCloudSync.shared.noteLocalChange(from: previous, to: database)
+        }
         if invalidateDerivedCaches {
             PlaybillShowProgress.invalidateWatchedEpisodeCache()
             PlaybillShowFeedBuilder.invalidateRecentWatchedEpisodeCache()
         }
+    }
+
+    static func applyCloudDatabase(_ database: PlaybillDatabase) {
+        save(database, scheduleCloudSync: false)
+        EventBus.shared.emit(.playbillUpdated)
     }
 
     @discardableResult

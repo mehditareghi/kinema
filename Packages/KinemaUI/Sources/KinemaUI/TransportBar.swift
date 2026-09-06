@@ -59,7 +59,7 @@ public struct TransportBar: View {
                 .padding(.horizontal, 2)
                 .allowsHitTesting(false)
 
-                Slider(
+                KinemaSlider(
                     value: $scrubPosition,
                     in: 0...max(viewModel.session.info.duration, 1)
                 ) { editing in

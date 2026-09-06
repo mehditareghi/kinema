@@ -70,7 +70,7 @@ public struct SettingsView: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollContentBackground(.hidden)
+            .kinemaScrollContentBackgroundHidden()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
@@ -824,10 +824,10 @@ private struct SettingsSliderRow: View {
                     .foregroundStyle(KinemaTheme.secondaryText)
             }
             if let step {
-                Slider(value: $value, in: range, step: step)
+                KinemaSlider(value: $value, in: range, step: step)
                     .tint(KinemaTheme.accent)
             } else {
-                Slider(value: $value, in: range)
+                KinemaSlider(value: $value, in: range)
                     .tint(KinemaTheme.accent)
             }
         }

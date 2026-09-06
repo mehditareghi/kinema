@@ -536,11 +536,10 @@ struct PlaybillTitleDetailView: View {
         .sheet(item: $editingActivity) { activity in
             NavigationStack {
                 Form {
-                    DatePicker(
+                    KinemaDatePicker(
                         KinemaCopy.playbillWatchedDate,
                         selection: $editedWatchedAt,
-                        in: earliestWatchDate...Date(),
-                        displayedComponents: [.date, .hourAndMinute]
+                        in: earliestWatchDate...Date()
                     )
                 }
                 .navigationTitle(KinemaCopy.playbillEditWatchedDate)
@@ -567,11 +566,10 @@ struct PlaybillTitleDetailView: View {
         .sheet(isPresented: $isAddingWatchDate) {
             NavigationStack {
                 Form {
-                    DatePicker(
+                    KinemaDatePicker(
                         KinemaCopy.playbillWatchedDate,
                         selection: $newWatchedAt,
-                        in: earliestWatchDate...Date(),
-                        displayedComponents: [.date, .hourAndMinute]
+                        in: earliestWatchDate...Date()
                     )
                     Section {
                         Text("Power user option · adds another entry without playing the title.")
@@ -1431,11 +1429,10 @@ private struct PlaybillEpisodeWatchHistorySheet: View {
             .sheet(item: $editor) { request in
                 NavigationStack {
                     Form {
-                        DatePicker(
+                        KinemaDatePicker(
                             KinemaCopy.playbillWatchedDate,
                             selection: $editorDate,
-                            in: earliestDate...Date(),
-                            displayedComponents: [.date, .hourAndMinute]
+                            in: earliestDate...Date()
                         )
                         Section {
                             Text("Power user option · record the actual date without playing the episode.")

@@ -253,7 +253,7 @@ public struct LibraryBrowserView: View {
             .padding(.top, 18)
             .padding(.bottom, 32)
         }
-        .scrollContentBackground(.hidden)
+        .kinemaScrollContentBackgroundHidden()
     }
 
     private var homeHeader: some View {
@@ -330,7 +330,7 @@ public struct LibraryBrowserView: View {
             .padding(.top, 18)
             .padding(.bottom, 32)
         }
-        .scrollContentBackground(.hidden)
+        .kinemaScrollContentBackgroundHidden()
     }
 
     private var emptyFolderPage: some View {
@@ -804,9 +804,11 @@ public struct LibraryBrowserView: View {
             }
         }
 
+        #if !os(tvOS)
         ShareLink(item: item.url) {
             Label("Share", systemImage: "square.and.arrow.up")
         }
+        #endif
 
         Button {
             beginRename(item)

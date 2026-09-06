@@ -424,7 +424,7 @@ private struct PlayerProgressSlider: View {
                     .tint(accent)
                     .progressViewStyle(.linear)
                 #else
-                Slider(
+                KinemaSlider(
                     value: $localPosition,
                     in: 0...max(duration, 0.001),
                     onEditingChanged: { editing in

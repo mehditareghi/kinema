@@ -124,7 +124,7 @@ struct PlaybillTMDBKeyEntry: View {
                 accent: accent,
                 isFocused: $focused,
                 onSubmit: save,
-                onPaste: pasteKey
+                onPaste: pasteAction
             )
 
             apiKeyStatus
@@ -196,12 +196,19 @@ struct PlaybillTMDBKeyEntry: View {
     private func pasteKey() {
         #if os(iOS)
         guard let value = UIPasteboard.general.string else { return }
+        draftKey = value.trimmingCharacters(in: .whitespacesAndNewlines)
         #elseif os(macOS)
         guard let value = NSPasteboard.general.string(forType: .string) else { return }
-        #else
-        return
-        #endif
         draftKey = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        #endif
+    }
+
+    private var pasteAction: (() -> Void)? {
+        #if os(iOS) || os(macOS)
+        return pasteKey
+        #else
+        return nil
+        #endif
     }
 }
 

@@ -13,7 +13,9 @@ import AppKit
 public struct LibraryShellView: View {
     @Bindable var viewModel: PlayerViewModel
     @Environment(\.modelContext) private var modelContext
+    #if os(macOS)
     @Environment(\.openWindow) private var openWindow
+    #endif
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var showFileImporter = false
@@ -189,6 +191,7 @@ public struct LibraryShellView: View {
                     .foregroundStyle(KinemaTheme.secondaryText)
                     .padding(.horizontal, 8)
 
+                #if os(iOS) || os(macOS)
                 sidebarButton(title: KinemaCopy.openFiles, icon: "doc.badge.plus", isSelected: false) {
                     #if os(macOS)
                     openFilePanel()
@@ -196,6 +199,7 @@ public struct LibraryShellView: View {
                     showFileImporter = true
                     #endif
                 }
+                #endif
 
                 sidebarButton(
                     title: KinemaCopy.openStream,
@@ -360,15 +364,6 @@ public struct LibraryShellView: View {
         }
     }
 
-    private func commitRemoveRoot() {
-        guard let root = removeRootTarget else { return }
-        if browse.selectedRootID == root.id {
-            browse.goToLibraryHome()
-        }
-        rootStore.removeRoot(id: root.id)
-        removeRootTarget = nil
-    }
-
     private func handleImportedFiles(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
@@ -385,6 +380,15 @@ public struct LibraryShellView: View {
         }
     }
     #endif
+
+    private func commitRemoveRoot() {
+        guard let root = removeRootTarget else { return }
+        if browse.selectedRootID == root.id {
+            browse.goToLibraryHome()
+        }
+        rootStore.removeRoot(id: root.id)
+        removeRootTarget = nil
+    }
 
     #if os(macOS)
     private func openFilePanel() {
@@ -438,7 +442,7 @@ public struct OpenStreamView: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollContentBackground(.hidden)
+            .kinemaScrollContentBackgroundHidden()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
@@ -483,7 +487,7 @@ public struct OpenStreamView: View {
                 accent: accent,
                 isFocused: $focused,
                 onSubmit: openURL,
-                onPaste: pasteAddress
+                onPaste: pasteAction
             )
 
             streamAddressStatus
@@ -662,13 +666,21 @@ public struct OpenStreamView: View {
     private func pasteAddress() {
         #if os(iOS)
         guard let value = UIPasteboard.general.string else { return }
-        #elseif os(macOS)
-        guard let value = NSPasteboard.general.string(forType: .string) else { return }
-        #else
-        return
-        #endif
         urlText = value.trimmingCharacters(in: .whitespacesAndNewlines)
         focused = false
+        #elseif os(macOS)
+        guard let value = NSPasteboard.general.string(forType: .string) else { return }
+        urlText = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        focused = false
+        #endif
+    }
+
+    private var pasteAction: (() -> Void)? {
+        #if os(iOS) || os(macOS)
+        return pasteAddress
+        #else
+        return nil
+        #endif
     }
 
     private func reloadRecentStreams() {

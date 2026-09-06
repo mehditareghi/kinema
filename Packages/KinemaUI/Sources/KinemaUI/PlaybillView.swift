@@ -288,7 +288,7 @@ public struct PlaybillView: View {
                         .padding(.top, 24)
                         .padding(.bottom, 36)
                 }
-                .scrollContentBackground(.hidden)
+                .kinemaScrollContentBackgroundHidden()
             }
         }
         .id(section)
@@ -376,7 +376,7 @@ struct PlaybillTimelineTab: View {
                 .padding(.top, 22)
                 .padding(.bottom, 44)
             }
-            .scrollContentBackground(.hidden)
+            .kinemaScrollContentBackgroundHidden()
             .onChange(of: isLoading) { wasLoading, loading in
                 guard wasLoading, !loading, !didSetInitialPosition else { return }
                 didSetInitialPosition = true
@@ -2365,7 +2365,7 @@ struct PlaybillAddSheet: View {
                     if alreadyInPlaybill {
                         existingStateBlock
                     } else if !isSeries {
-                        DatePicker(KinemaCopy.playbillWatchedDate, selection: $watchedAt, displayedComponents: [.date, .hourAndMinute])
+                        KinemaDatePicker(KinemaCopy.playbillWatchedDate, selection: $watchedAt)
                     } else {
                         Text("Track this series to see the next episode, catch up on what you missed, and follow your progress.")
                             .font(KinemaType.label)
@@ -2581,6 +2581,22 @@ struct PlaybillStatsSection: View {
 
             Divider().overlay(KinemaTheme.hairline)
 
+            #if os(tvOS)
+            Button {
+                withAnimation { showDataTools.toggle() }
+            } label: {
+                Label("Data & imports", systemImage: showDataTools ? "chevron.up" : "chevron.down")
+                    .font(KinemaType.labelStrong)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+            }
+            .buttonStyle(.bordered)
+            .tint(KinemaTheme.brass)
+            if showDataTools {
+                Text("Playbill data syncs privately through iCloud on Apple TV. Backup import and export are available on iPhone, iPad, and Mac.")
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+            }
+            #else
             DisclosureGroup(isExpanded: $showDataTools) {
                 PlaybillDataSection()
                     .padding(.top, 12)
@@ -2590,6 +2606,7 @@ struct PlaybillStatsSection: View {
                     .foregroundStyle(KinemaTheme.secondaryText)
             }
             .tint(KinemaTheme.brass)
+            #endif
         }
         .onAppear {
             reload()

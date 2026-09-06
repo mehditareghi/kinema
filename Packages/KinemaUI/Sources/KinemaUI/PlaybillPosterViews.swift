@@ -15,6 +15,15 @@ struct PlaybillPosterCard: View {
     var repeatCount: Int = 0
     var progress: TitlePlaybackProgress?
 
+    private let posterCornerRadius: CGFloat = 9
+    private var mediaLabel: String {
+        switch entry.kind {
+        case .movie: return "Film"
+        case .tvShow: return "Series"
+        case .episode: return "Episode"
+        }
+    }
+
     private var effectiveRepeatCount: Int {
         if repeatCount > 1 {
             return repeatCount
@@ -33,15 +42,14 @@ struct PlaybillPosterCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Match Kinema's library-card geometry across films, series, and episodes.
+        VStack(alignment: .leading, spacing: 9) {
             PlaybillPosterThumb(
-                path: entry.backdropPath ?? entry.posterPath,
+                path: entry.posterPath ?? entry.backdropPath,
                 kind: entry.kind,
-                aspectOverride: MediaLibraryLayout.posterAspect
+                aspectOverride: PlaybillPosterLayout.posterAspect
             )
                 .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: MediaLibraryLayout.posterCornerRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: posterCornerRadius, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                     if let badge {
                         Text(badge.uppercased())
@@ -65,29 +73,41 @@ struct PlaybillPosterCard: View {
                     }
                 }
                 .overlay {
-                    RoundedRectangle(cornerRadius: MediaLibraryLayout.posterCornerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: posterCornerRadius, style: .continuous)
                         .strokeBorder(KinemaTheme.hairline.opacity(0.84), lineWidth: 0.6)
                 }
-                .shadow(color: .black.opacity(0.38), radius: 12, y: 6)
+                .shadow(color: .black.opacity(0.30), radius: 12, y: 7)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(entry.displayTitle)
                     .font(KinemaType.posterTitle)
                     .foregroundStyle(KinemaTheme.paper)
-                    .lineLimit(2)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
                 if let progress, progress.hasPartialResume {
                     Text("Resume \(formatTime(progress.position))")
-                        .font(KinemaType.metadata)
+                        .font(KinemaType.metadataMedium)
                         .foregroundStyle(accent)
+                        .lineLimit(1)
+                } else if let year = entry.year {
+                    Text("\(mediaLabel) · \(year)")
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
                         .lineLimit(1)
                 } else if !entry.genres.isEmpty {
                     Text(entry.genres.prefix(2).joined(separator: " · "))
                         .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
                         .lineLimit(1)
+                } else {
+                    Text(mediaLabel)
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .lineLimit(1)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func progressStrip(_ fraction: Double) -> some View {
@@ -165,7 +185,7 @@ struct PlaybillPosterThumb: View {
     @State private var image: PlatformImage?
 
     private var aspect: CGFloat {
-        aspectOverride ?? (kind == .movie ? 2/3 : 16/9)
+        aspectOverride ?? (kind == .episode ? 16 / 9 : PlaybillPosterLayout.posterAspect)
     }
 
     var body: some View {
@@ -225,6 +245,49 @@ struct PlaybillPosterThumb: View {
     }
 }
 
+enum PlaybillPosterLayout {
+    static let posterAspect: CGFloat = 2 / 3
+
+    static func posterColumns(horizontalSizeClass: UserInterfaceSizeClass?) -> [GridItem] {
+        let minimum: CGFloat
+        let maximum: CGFloat
+        let spacing: CGFloat
+
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            minimum = 150
+            maximum = 190
+            spacing = 18
+        } else if horizontalSizeClass == .regular {
+            minimum = 140
+            maximum = 176
+            spacing = 16
+        } else {
+            minimum = 112
+            maximum = 148
+            spacing = 14
+        }
+        #elseif os(macOS)
+        minimum = 138
+        maximum = 178
+        spacing = 18
+        #else
+        minimum = 138
+        maximum = 178
+        spacing = 18
+        #endif
+
+        return [GridItem(.adaptive(minimum: minimum, maximum: maximum), spacing: spacing, alignment: .top)]
+    }
+
+    static func gridSpacing(horizontalSizeClass: UserInterfaceSizeClass?) -> CGFloat {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad { return 20 }
+        #endif
+        return horizontalSizeClass == .regular ? 18 : 16
+    }
+}
+
 struct PlaybillTitleDetailView: View {
     let item: PlaybillDiaryItem
     @Bindable var viewModel: PlayerViewModel
@@ -244,6 +307,11 @@ struct PlaybillTitleDetailView: View {
     private var hasLocalMedia: Bool { !localMedia.isEmpty }
     private var hasPartialProgress: Bool { titleProgress?.hasPartialResume == true }
     private var earliestWatchDate: Date { item.entry.episodeAirDate ?? .distantPast }
+    private var headerPosterSize: CGSize {
+        item.entry.kind == .episode
+            ? CGSize(width: 132, height: 74)
+            : CGSize(width: 124, height: 186)
+    }
     private var repeatCount: Int {
         if item.entry.kind == .episode,
            let showTargetID = item.entry.parentShowID,
@@ -265,7 +333,7 @@ struct PlaybillTitleDetailView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     HStack(alignment: .top, spacing: 18) {
                         PlaybillPosterThumb(path: item.entry.posterPath, kind: item.entry.kind)
-                            .frame(width: 120, height: item.entry.kind == .movie ? 180 : 68)
+                            .frame(width: headerPosterSize.width, height: headerPosterSize.height)
                             .overlay(alignment: .bottomTrailing) {
                                 if repeatCount > 1 {
                                     PlaybillRepeatBadge(count: repeatCount, scale: .poster)
@@ -795,7 +863,7 @@ struct PlaybillShowDetailView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 18) {
             PlaybillPosterThumb(path: show.posterPath, kind: .tvShow)
-                .frame(width: 120, height: 68)
+                .frame(width: 124, height: 186)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(show.displayTitle)

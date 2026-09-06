@@ -748,8 +748,8 @@ struct PlaybillQueueRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            PlaybillPosterThumb(path: entry.backdropPath ?? entry.posterPath, kind: entry.kind, aspectOverride: 16/9)
-                .frame(width: 64, height: 40)
+            PlaybillPosterThumb(path: entry.posterPath ?? entry.backdropPath, kind: entry.kind, aspectOverride: PlaybillPosterLayout.posterAspect)
+                .frame(width: 42, height: 63)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title)
                     .font(KinemaType.labelStrong)
@@ -779,10 +779,10 @@ struct PlaybillCollectionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: -16) {
+            HStack(alignment: .bottom, spacing: -14) {
                 ForEach(Array(entries.prefix(3).enumerated()), id: \.element.id) { index, item in
-                    PlaybillPosterThumb(path: item.entry.backdropPath ?? item.entry.posterPath, kind: item.entry.kind, aspectOverride: 16/9)
-                        .frame(width: 76, height: 48)
+                    PlaybillPosterThumb(path: item.entry.posterPath ?? item.entry.backdropPath, kind: item.entry.kind, aspectOverride: PlaybillPosterLayout.posterAspect)
+                        .frame(width: 46, height: 69)
                         .overlay {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .strokeBorder(KinemaTheme.cardBackground, lineWidth: 2)
@@ -792,7 +792,7 @@ struct PlaybillCollectionCard: View {
                 if entries.isEmpty {
                     Image(systemName: "plus")
                         .foregroundStyle(KinemaTheme.secondaryText)
-                        .frame(width: 76, height: 48)
+                        .frame(width: 46, height: 69)
                         .background(KinemaTheme.raisedBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 Spacer()
@@ -1050,8 +1050,8 @@ private struct PlaybillListTitleRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            PlaybillPosterThumb(path: entry.backdropPath ?? entry.posterPath, kind: entry.kind, aspectOverride: 16/9)
-                .frame(width: 68, height: 43)
+            PlaybillPosterThumb(path: entry.posterPath ?? entry.backdropPath, kind: entry.kind, aspectOverride: PlaybillPosterLayout.posterAspect)
+                .frame(width: 42, height: 63)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.title)
                     .font(KinemaType.labelStrong)
@@ -1309,8 +1309,8 @@ struct PlaybillMyPlaybillProfileSection: View {
     private func titleCard(_ item: MyPlaybillItem, tint: Color) -> some View {
         NavigationLink(value: route(for: item.entry, activityID: item.activityID)) {
             HStack(spacing: 12) {
-                PlaybillPosterThumb(path: item.entry.posterPath, kind: item.entry.kind, aspectOverride: 16/9)
-                    .frame(width: 76, height: 48)
+                PlaybillPosterThumb(path: item.entry.posterPath, kind: item.entry.kind, aspectOverride: PlaybillPosterLayout.posterAspect)
+                    .frame(width: 44, height: 66)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -1723,8 +1723,8 @@ struct PlaybillMyPlaybillSection: View {
         HStack(spacing: 10) {
             NavigationLink(value: route(for: item.entry, activityID: item.activityID)) {
                 HStack(spacing: 10) {
-                    PlaybillPosterThumb(path: item.entry.posterPath, kind: item.entry.kind, aspectOverride: 16/9)
-                        .frame(width: 58, height: 36)
+                    PlaybillPosterThumb(path: item.entry.posterPath, kind: item.entry.kind, aspectOverride: PlaybillPosterLayout.posterAspect)
+                        .frame(width: 34, height: 51)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1763,8 +1763,8 @@ struct PlaybillMyPlaybillSection: View {
                 ForEach(recent.prefix(12)) { group in
                     NavigationLink(value: route(for: group.entry, activityID: group.activityID)) {
                         HStack(spacing: 12) {
-                            PlaybillPosterThumb(path: group.entry.posterPath, kind: group.entry.kind, aspectOverride: 16/9)
-                                .frame(width: 64, height: 40)
+                            PlaybillPosterThumb(path: group.entry.posterPath, kind: group.entry.kind, aspectOverride: PlaybillPosterLayout.posterAspect)
+                                .frame(width: 38, height: 57)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(group.entry.title)
                                     .font(KinemaType.labelStrong)
@@ -2005,8 +2005,8 @@ struct PlaybillDiarySection: View {
             KinemaSectionTitle(KinemaCopy.playbillContinue, systemImage: "play.circle")
 
             LazyVGrid(
-                columns: MediaLibraryLayout.posterColumns(horizontalSizeClass: horizontalSizeClass),
-                spacing: MediaLibraryLayout.gridSpacing(horizontalSizeClass: horizontalSizeClass)
+                columns: PlaybillPosterLayout.posterColumns(horizontalSizeClass: horizontalSizeClass),
+                spacing: PlaybillPosterLayout.gridSpacing(horizontalSizeClass: horizontalSizeClass)
             ) {
                 ForEach(continueItems) { item in
                     NavigationLink(value: PlaybillRoute.title(item.entry, nil)) {
@@ -2037,8 +2037,8 @@ struct PlaybillDiarySection: View {
             }
 
             LazyVGrid(
-                columns: MediaLibraryLayout.posterColumns(horizontalSizeClass: horizontalSizeClass),
-                spacing: MediaLibraryLayout.gridSpacing(horizontalSizeClass: horizontalSizeClass)
+                columns: PlaybillPosterLayout.posterColumns(horizontalSizeClass: horizontalSizeClass),
+                spacing: PlaybillPosterLayout.gridSpacing(horizontalSizeClass: horizontalSizeClass)
             ) {
                 ForEach(items) { item in
                     NavigationLink(value: PlaybillRoute.title(item.entry, item.activity.id)) {

@@ -116,8 +116,12 @@ struct PlaybillProgrammeTimeline: View {
         NavigationLink(value: PlaybillRoute.title(item.entry, item.activityID)) {
             HStack(spacing: 14) {
                 timelineDot(systemName: "checkmark", active: false)
-                PlaybillPosterThumb(path: item.entry.posterPath, kind: item.entry.kind, aspectOverride: 16/9)
-                    .frame(width: 72, height: 44)
+                PlaybillPosterThumb(
+                    path: item.entry.posterPath,
+                    kind: item.entry.kind,
+                    aspectOverride: item.entry.kind == .episode ? 16 / 9 : PlaybillPosterLayout.posterAspect
+                )
+                    .frame(width: item.entry.kind == .episode ? 72 : 34, height: item.entry.kind == .episode ? 44 : 51)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .saturation(0.55)
                     .opacity(0.62)
@@ -347,7 +351,7 @@ struct PlaybillShowFeedCard: View {
         Button(action: onOpenShow) {
             HStack(spacing: 14) {
                 PlaybillPosterThumb(path: feed.show.posterPath, kind: .tvShow)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 60)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -641,8 +645,12 @@ struct PlaybillTimelineSimpleRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 14) {
-                PlaybillPosterThumb(path: row.entry.posterPath, kind: row.entry.kind)
-                    .frame(width: 48, height: row.entry.kind == .movie ? 72 : 48)
+                PlaybillPosterThumb(
+                    path: row.entry.posterPath,
+                    kind: row.entry.kind,
+                    aspectOverride: row.entry.kind == .episode ? 16 / 9 : PlaybillPosterLayout.posterAspect
+                )
+                    .frame(width: row.entry.kind == .episode ? 64 : 42, height: row.entry.kind == .episode ? 38 : 63)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .opacity(isWatched ? 0.5 : 1)
 

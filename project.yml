@@ -35,6 +35,8 @@ packages:
     path: Packages/KinemaSharing
   KinemaPlaybill:
     path: Packages/KinemaPlaybill
+  KinemaWidgetSupport:
+    path: Packages/KinemaWidgetSupport
   GCDWebServer:
     path: Vendor/GCDWebServer
 
@@ -153,6 +155,8 @@ targets:
     dependencies:
       - target: KinemaShareExtension_iOS
         embed: true
+      - target: KinemaWidgetExtension_iOS
+        embed: true
     settings:
       base:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
@@ -241,12 +245,44 @@ targets:
               NSExtensionActivationSupportsMovieWithMaxCount: 10
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
 
+  KinemaWidgetExtension_iOS:
+    type: app-extension
+    platform: iOS
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    sources:
+      - path: Apps/KinemaWidget
+    dependencies:
+      - package: KinemaWidgetSupport
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.kinema.app.widget
+        PRODUCT_NAME: KinemaWidgetExtension
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+    entitlements:
+      path: Apps/KinemaWidget/KinemaWidget.entitlements
+    info:
+      path: Apps/KinemaWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Kinema
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
 schemes:
   Kinema_iOS:
     build:
       targets:
         Kinema_iOS: all
         KinemaShareExtension_iOS: [build, archive]
+        KinemaWidgetExtension_iOS: [build, archive]
     run:
       config: Debug
       executable: Kinema_iOS

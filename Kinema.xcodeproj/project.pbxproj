@@ -19,6 +19,7 @@
 		58C15D21B9C0D55CC7007805 /* TopShelfContentProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C596F1272563C9C825E1729 /* TopShelfContentProvider.swift */; };
 		5A60AE5526F18306BCDC287D /* KinemaPlaybill in Frameworks */ = {isa = PBXBuildFile; productRef = 3806C410DC3EF7D3F60DC097 /* KinemaPlaybill */; };
 		5CDC3C89CFCD081E48C541B5 /* MacOSDropModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8CEA941E906E43B030DEF0E /* MacOSDropModifier.swift */; };
+		682FF5B9C62C5ED3850CF513 /* KinemaWidgetExtension_iOS.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 644C767ECFA9503E9BA3A83C /* KinemaWidgetExtension_iOS.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		6D012A9652737E65BDE60488 /* GCDWebServer in Frameworks */ = {isa = PBXBuildFile; productRef = 00AEE7D7C0A059D1DC38D9C5 /* GCDWebServer */; };
 		6E1345040C8661F9BE08B58E /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 4E72F89FCFCD0EA9D866285E /* Localizable.xcstrings */; };
 		748BDEC9D82DB6F1DBB70A05 /* KinemaSharing in Frameworks */ = {isa = PBXBuildFile; productRef = F83440BF1F146382049E9F9F /* KinemaSharing */; };
@@ -36,10 +37,13 @@
 		B5A9E07E76BF8DBEDD71985B /* KinemaShareExtension_macOS.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 85DE73CC8BEDC5891AAC1821 /* KinemaShareExtension_macOS.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B7ED04799C331EC47A8CE293 /* KinemaUI in Frameworks */ = {isa = PBXBuildFile; productRef = EEA69E5A5A82C84782AAF3CE /* KinemaUI */; };
 		BEF6AE8D01F8F5C0384922CB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7D8FB7A8D1C270F88C301A6A /* Assets.xcassets */; };
+		BF2F3B9A408C7EE568DCEFE1 /* KinemaPlaybillWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1C92C49162111742828FE9 /* KinemaPlaybillWidget.swift */; };
 		C0C919EDAEA8037530D68948 /* KinemaShareExtension_iOS.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2BBC431D00891D1ABBE1094A /* KinemaShareExtension_iOS.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CBA7025050350B9338023411 /* DefaultKeyBindings.json in Resources */ = {isa = PBXBuildFile; fileRef = 09FC2C39B9876A2A05BBB274 /* DefaultKeyBindings.json */; };
+		CDC89D14EBC7670C94FE4018 /* KinemaWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1424699823AF3187E9D4D9C8 /* KinemaWidgetBundle.swift */; };
 		CED77B07ECE050177C375105 /* KinemaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3263E58D66A8FAC5DC2C910B /* KinemaApp.swift */; };
 		CFAB17C8364F44CC63D807BE /* KinemaCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 113709FA613E16376C0625B6 /* KinemaCLI.swift */; };
+		D5BECF705686D0E686047F9F /* KinemaWidgetSupport in Frameworks */ = {isa = PBXBuildFile; productRef = AAFC47F866B44206CDC0E3B1 /* KinemaWidgetSupport */; };
 		DBA670239E526D1256C6B469 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 4E72F89FCFCD0EA9D866285E /* Localizable.xcstrings */; };
 		DC3DC07A27D549612AB404D6 /* KinemaCore in Frameworks */ = {isa = PBXBuildFile; productRef = E40907D44A39E6940231F8C7 /* KinemaCore */; };
 		E532306DE4B2F1DA0AEFAF34 /* GCDWebServer in Frameworks */ = {isa = PBXBuildFile; productRef = 5F10D38BA0200B934E3B0346 /* GCDWebServer */; };
@@ -51,6 +55,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		433A797CA3C092A0428CA62E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CDA48CD05061E80051E8351B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FFFD0758CCA5E35969FEA1CA;
+			remoteInfo = KinemaWidgetExtension_iOS;
+		};
 		4FA60AA13F4BF5D3D7DBB95C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = CDA48CD05061E80051E8351B /* Project object */;
@@ -75,6 +86,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				C0C919EDAEA8037530D68948 /* KinemaShareExtension_iOS.appex in Embed Foundation Extensions */,
+				682FF5B9C62C5ED3850CF513 /* KinemaWidgetExtension_iOS.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -96,6 +108,7 @@
 		09FC2C39B9876A2A05BBB274 /* DefaultKeyBindings.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = DefaultKeyBindings.json; sourceTree = "<group>"; };
 		0BFFF1C9E74194174906F58D /* KinemaPlugins */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KinemaPlugins; path = Packages/KinemaPlugins; sourceTree = SOURCE_ROOT; };
 		113709FA613E16376C0625B6 /* KinemaCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KinemaCLI.swift; sourceTree = "<group>"; };
+		1424699823AF3187E9D4D9C8 /* KinemaWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KinemaWidgetBundle.swift; sourceTree = "<group>"; };
 		1CDDAF7D82EBC1A2507FAE60 /* KinemaMPV */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KinemaMPV; path = Packages/KinemaMPV; sourceTree = SOURCE_ROOT; };
 		2BBC431D00891D1ABBE1094A /* KinemaShareExtension_iOS.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KinemaShareExtension_iOS.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		2F2E7324B091875EF8DFBEDD /* ShareViewController+iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShareViewController+iOS.swift"; sourceTree = "<group>"; };
@@ -103,18 +116,23 @@
 		3263E58D66A8FAC5DC2C910B /* KinemaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KinemaApp.swift; sourceTree = "<group>"; };
 		4C596F1272563C9C825E1729 /* TopShelfContentProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopShelfContentProvider.swift; sourceTree = "<group>"; };
 		4E72F89FCFCD0EA9D866285E /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		59D203547A602753316DCE79 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		59EE43C143852A2591EC873C /* KinemaWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KinemaWidget.entitlements; sourceTree = "<group>"; };
+		644C767ECFA9503E9BA3A83C /* KinemaWidgetExtension_iOS.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KinemaWidgetExtension_iOS.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		70DDFFA86317B70B9B48D684 /* KinemaCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KinemaCore; path = Packages/KinemaCore; sourceTree = SOURCE_ROOT; };
 		741E939FCF8949702B664DC6 /* Kinema_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Kinema_iOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A8992930FEFE9A3B2322446 /* Kinema_tvOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Kinema_tvOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D8FB7A8D1C270F88C301A6A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		85DE73CC8BEDC5891AAC1821 /* KinemaShareExtension_macOS.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KinemaShareExtension_macOS.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		88F669202A1D6ACCC962FFE9 /* ShareViewController+macOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShareViewController+macOS.swift"; sourceTree = "<group>"; };
+		9E7BD902F05D64DD5A14423F /* KinemaWidgetSupport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KinemaWidgetSupport; path = Packages/KinemaWidgetSupport; sourceTree = SOURCE_ROOT; };
 		AACC18EBBB1F10490056759A /* KinemaPlaybill */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KinemaPlaybill; path = Packages/KinemaPlaybill; sourceTree = SOURCE_ROOT; };
 		ABA08970933D8E1D6023F21F /* Kinema.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Kinema.entitlements; sourceTree = "<group>"; };
 		ABC91ED28305317F3B10CDAF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B12FCC4E4EBAB689396A45BC /* KinemaCLI */ = {isa = PBXFileReference; includeInIndex = 0; path = KinemaCLI; sourceTree = BUILT_PRODUCTS_DIR; };
 		C892323DB999A567E7F850EE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CA38392ADC3B25ADB81ADD9F /* Kinema_macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kinema_macOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD1C92C49162111742828FE9 /* KinemaPlaybillWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KinemaPlaybillWidget.swift; sourceTree = "<group>"; };
 		DE117492F7238C47E9A9A659 /* KinemaPlayback */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KinemaPlayback; path = Packages/KinemaPlayback; sourceTree = SOURCE_ROOT; };
 		E8CEA941E906E43B030DEF0E /* MacOSDropModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSDropModifier.swift; sourceTree = "<group>"; };
 		EEB7F7BF538762F74CC454A0 /* KinemaSubtitles */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KinemaSubtitles; path = Packages/KinemaSubtitles; sourceTree = SOURCE_ROOT; };
@@ -130,6 +148,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				DC3DC07A27D549612AB404D6 /* KinemaCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		424EC71B2187A5BC84397064 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5BECF705686D0E686047F9F /* KinemaWidgetSupport in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -220,6 +246,7 @@
 				4CBD2D147DD0C6D161AA3CB5 /* Kinema */,
 				0598446D0BBF264EFFD7DB33 /* KinemaCLI */,
 				891BB02073F8CC7B59D97DF1 /* KinemaShareExtension */,
+				5D297468003C85B38272491E /* KinemaWidget */,
 			);
 			path = Apps;
 			sourceTree = "<group>";
@@ -255,6 +282,17 @@
 			path = Kinema;
 			sourceTree = "<group>";
 		};
+		5D297468003C85B38272491E /* KinemaWidget */ = {
+			isa = PBXGroup;
+			children = (
+				59D203547A602753316DCE79 /* Info.plist */,
+				DD1C92C49162111742828FE9 /* KinemaPlaybillWidget.swift */,
+				59EE43C143852A2591EC873C /* KinemaWidget.entitlements */,
+				1424699823AF3187E9D4D9C8 /* KinemaWidgetBundle.swift */,
+			);
+			path = KinemaWidget;
+			sourceTree = "<group>";
+		};
 		7BDDBD8A2D74E76BB7B17B12 /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -264,6 +302,7 @@
 				B12FCC4E4EBAB689396A45BC /* KinemaCLI */,
 				2BBC431D00891D1ABBE1094A /* KinemaShareExtension_iOS.appex */,
 				85DE73CC8BEDC5891AAC1821 /* KinemaShareExtension_macOS.appex */,
+				644C767ECFA9503E9BA3A83C /* KinemaWidgetExtension_iOS.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -299,6 +338,7 @@
 				F3B9F2FCB4AF2D928BDCA8F7 /* KinemaSharing */,
 				EEB7F7BF538762F74CC454A0 /* KinemaSubtitles */,
 				2F9AF70B8334B0E012273C94 /* KinemaUI */,
+				9E7BD902F05D64DD5A14423F /* KinemaWidgetSupport */,
 			);
 			path = Packages;
 			sourceTree = "<group>";
@@ -362,6 +402,7 @@
 			);
 			dependencies = (
 				99A8BA1B55358A6250714C20 /* PBXTargetDependency */,
+				5D629B338F59F231C5CB61B8 /* PBXTargetDependency */,
 			);
 			name = Kinema_iOS;
 			packageProductDependencies = (
@@ -439,6 +480,25 @@
 			productReference = B12FCC4E4EBAB689396A45BC /* KinemaCLI */;
 			productType = "com.apple.product-type.tool";
 		};
+		FFFD0758CCA5E35969FEA1CA /* KinemaWidgetExtension_iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E06C07BD65329270703C27A /* Build configuration list for PBXNativeTarget "KinemaWidgetExtension_iOS" */;
+			buildPhases = (
+				54BFE2E9DE91F586D8C30BF6 /* Sources */,
+				424EC71B2187A5BC84397064 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KinemaWidgetExtension_iOS;
+			packageProductDependencies = (
+				AAFC47F866B44206CDC0E3B1 /* KinemaWidgetSupport */,
+			);
+			productName = KinemaWidgetExtension_iOS;
+			productReference = 644C767ECFA9503E9BA3A83C /* KinemaWidgetExtension_iOS.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -446,7 +506,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					024DCE193ED9788DF06CA24C = {
 						ProvisioningStyle = Automatic;
@@ -464,6 +524,9 @@
 						ProvisioningStyle = Automatic;
 					};
 					DF580CC4FD798CF226D6BECB = {
+						ProvisioningStyle = Automatic;
+					};
+					FFFD0758CCA5E35969FEA1CA = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -488,18 +551,20 @@
 				FDDBF86C1F01489027D67585 /* XCLocalSwiftPackageReference "Packages/KinemaSharing" */,
 				665F3FF15FA5FDB5FE9CBCE7 /* XCLocalSwiftPackageReference "Packages/KinemaSubtitles" */,
 				680C7C29EB11B6A71F7F14B9 /* XCLocalSwiftPackageReference "Packages/KinemaUI" */,
+				7CE3DDCC00C1CCC6299A6CDA /* XCLocalSwiftPackageReference "Packages/KinemaWidgetSupport" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7BDDBD8A2D74E76BB7B17B12 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				DF580CC4FD798CF226D6BECB /* KinemaCLI */,
-				5176039DFFE6FB1B0F80266E /* KinemaShareExtension_iOS */,
-				024DCE193ED9788DF06CA24C /* KinemaShareExtension_macOS */,
 				1EC884DE97AFEC2E15826C42 /* Kinema_iOS */,
 				9B36AA9FF1AAF75F629E1D3F /* Kinema_macOS */,
 				15E0C2F8CD2DEEF789CBC351 /* Kinema_tvOS */,
+				DF580CC4FD798CF226D6BECB /* KinemaCLI */,
+				5176039DFFE6FB1B0F80266E /* KinemaShareExtension_iOS */,
+				024DCE193ED9788DF06CA24C /* KinemaShareExtension_macOS */,
+				FFFD0758CCA5E35969FEA1CA /* KinemaWidgetExtension_iOS */,
 			);
 		};
 /* End PBXProject section */
@@ -558,6 +623,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		54BFE2E9DE91F586D8C30BF6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BF2F3B9A408C7EE568DCEFE1 /* KinemaPlaybillWidget.swift in Sources */,
+				CDC89D14EBC7670C94FE4018 /* KinemaWidgetBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		AF0952D7FA71A9B874C9ACA5 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -595,6 +669,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		5D629B338F59F231C5CB61B8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FFFD0758CCA5E35969FEA1CA /* KinemaWidgetExtension_iOS */;
+			targetProxy = 433A797CA3C092A0428CA62E /* PBXContainerItemProxy */;
+		};
 		99A8BA1B55358A6250714C20 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 5176039DFFE6FB1B0F80266E /* KinemaShareExtension_iOS */;
@@ -716,6 +795,22 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
 				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Debug;
+		};
+		3157C359FFBCC7FE487E2E70 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Apps/KinemaWidget/KinemaWidget.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Apps/KinemaWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = io.kinema.app.widget;
+				PRODUCT_NAME = KinemaWidgetExtension;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -890,6 +985,22 @@
 			};
 			name = Debug;
 		};
+		9107455BA8EFEC98F467B86B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Apps/KinemaWidget/KinemaWidget.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Apps/KinemaWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = io.kinema.app.widget;
+				PRODUCT_NAME = KinemaWidgetExtension;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		94F7069A3181C157E8BC64DB /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
@@ -1020,6 +1131,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		5E06C07BD65329270703C27A /* Build configuration list for PBXNativeTarget "KinemaWidgetExtension_iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3157C359FFBCC7FE487E2E70 /* Debug */,
+				9107455BA8EFEC98F467B86B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		98C985D7299DFE80156A3C44 /* Build configuration list for PBXProject "Kinema" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -1065,6 +1185,10 @@
 		680C7C29EB11B6A71F7F14B9 /* XCLocalSwiftPackageReference "Packages/KinemaUI" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/KinemaUI;
+		};
+		7CE3DDCC00C1CCC6299A6CDA /* XCLocalSwiftPackageReference "Packages/KinemaWidgetSupport" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KinemaWidgetSupport;
 		};
 		A77D3090E656C922EE54E51F /* XCLocalSwiftPackageReference "Packages/KinemaPlaybill" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -1144,6 +1268,10 @@
 		A519E8B6ADA39ED2B0B469EF /* GCDWebServer */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = GCDWebServer;
+		};
+		AAFC47F866B44206CDC0E3B1 /* KinemaWidgetSupport */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KinemaWidgetSupport;
 		};
 		B55678EA5E01F511D8F9EA1E /* KinemaPlaybill */ = {
 			isa = XCSwiftPackageProductDependency;

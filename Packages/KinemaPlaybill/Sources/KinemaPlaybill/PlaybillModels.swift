@@ -546,6 +546,20 @@ public struct PlaybillSearchResult: Identifiable, Sendable, Hashable {
     public var posterPath: String?
 }
 
+public struct PlaybillDiscoverSection: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let items: [PlaybillSearchResult]
+
+    public init(id: String, title: String, subtitle: String? = nil, items: [PlaybillSearchResult]) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.items = items
+    }
+}
+
 public enum PlaybillTitleState: Sendable, Hashable {
     case new
     case tracked(TrackedShowStatus)

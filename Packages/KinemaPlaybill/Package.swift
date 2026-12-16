@@ -13,12 +13,13 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../KinemaCore"),
-        .package(path: "../KinemaMedia")
+        .package(path: "../KinemaMedia"),
+        .package(path: "../KinemaWidgetSupport")
     ],
     targets: [
         .target(
             name: "KinemaPlaybill",
-            dependencies: ["KinemaCore", "KinemaMedia"]
+            dependencies: ["KinemaCore", "KinemaMedia", "KinemaWidgetSupport"]
         )
     ]
 )

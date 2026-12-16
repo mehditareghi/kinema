@@ -768,6 +768,7 @@ struct PlaybillOnTheAirTab: View {
         }
         isWarming = false
         await PlaybillAirAlertScheduler.refresh()
+        await PlaybillWidgetSnapshotPublisher.publish()
     }
 
     private func reloadDebounced(warm: Bool) {

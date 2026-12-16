@@ -37,6 +37,7 @@ struct KinemaApp: App {
                             BacklotPlaybillSync.syncInBackground()
                         }
                         await PlaybillAirAlertScheduler.refresh()
+                        await PlaybillWidgetSnapshotPublisher.publish()
                     }
                     Task { await PluginRegistry.shared.activateAll(for: viewModel.session) }
                     if airAlertBusToken == nil {
@@ -53,6 +54,7 @@ struct KinemaApp: App {
                             LibraryRootStore.shared.handleAppBecameActive()
                             WiFiSharingServer.shared.refreshAddress()
                             await PlaybillAirAlertScheduler.refresh()
+                            await PlaybillWidgetSnapshotPublisher.publish()
                         }
                     }
                 }

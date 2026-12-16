@@ -137,6 +137,51 @@ public enum TMDBClient {
         return searchResult(from: result)
     }
 
+    /// Bundled trending / popular / top-rated rails for Discover.
+    public static func discoverHome(limit: Int = 12) async throws -> [PlaybillDiscoverSection] {
+        let json = try await backlotGET(
+            "api/tmdb/discover-home/",
+            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        guard let sections = json["sections"] as? [[String: Any]] else { return [] }
+        return sections.compactMap(discoverSection(from:))
+    }
+
+    public static func recommendations(
+        kind: PlaybillMediaKind,
+        tmdbID: Int,
+        limit: Int = 12
+    ) async throws -> [PlaybillSearchResult] {
+        let kindValue = kind == .movie ? "movie" : "tv"
+        let json = try await backlotGET(
+            "api/tmdb/recommendations/",
+            queryItems: [
+                URLQueryItem(name: "kind", value: kindValue),
+                URLQueryItem(name: "tmdbID", value: String(tmdbID)),
+                URLQueryItem(name: "limit", value: String(limit)),
+            ]
+        )
+        guard let results = json["results"] as? [[String: Any]] else { return [] }
+        return results.compactMap(searchResult(from:))
+    }
+
+    public static func trending(
+        mediaType: String = "tv",
+        window: String = "week",
+        limit: Int = 20
+    ) async throws -> [PlaybillSearchResult] {
+        let json = try await backlotGET(
+            "api/tmdb/trending/",
+            queryItems: [
+                URLQueryItem(name: "mediaType", value: mediaType),
+                URLQueryItem(name: "window", value: window),
+                URLQueryItem(name: "limit", value: String(limit)),
+            ]
+        )
+        guard let results = json["results"] as? [[String: Any]] else { return [] }
+        return results.compactMap(searchResult(from:))
+    }
+
     // MARK: - Backlot transport
 
     private static func backlotGET(
@@ -188,6 +233,21 @@ public enum TMDBClient {
             year: item["year"] as? Int,
             overview: item["overview"] as? String,
             posterPath: item["posterPath"] as? String
+        )
+    }
+
+    private static func discoverSection(from item: [String: Any]) -> PlaybillDiscoverSection? {
+        guard let id = item["id"] as? String,
+              let title = item["title"] as? String,
+              let rawItems = item["items"] as? [[String: Any]]
+        else {
+            return nil
+        }
+        return PlaybillDiscoverSection(
+            id: id,
+            title: title,
+            subtitle: item["subtitle"] as? String,
+            items: rawItems.compactMap(searchResult(from:))
         )
     }
 

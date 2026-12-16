@@ -193,6 +193,8 @@ public enum KinemaCopy {
     public static let playbillTimeline = "My Programme"
     public static let playbillLists = "Lists"
     public static let playbillSearch = "Search"
+    public static let playbillDiscover = "Discover"
+    public static let playbillDiscoverSubtitle = "Trends, charts, and search — find something worth tracking."
     public static let playbillStats = "Stats"
     public static let playbillSetupTitle = "Connect Playbill"
     public static let playbillSetupMessage = "Sign in to Backlot to search titles, load posters, and sync your watching diary. TMDB credentials stay on the server."

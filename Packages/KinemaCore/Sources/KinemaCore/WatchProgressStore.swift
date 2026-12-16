@@ -44,6 +44,7 @@ public enum WatchProgressStore {
 
     public static func recentEntries(limit: Int = 20) -> [WatchProgressEntry] {
         purgeUnstartedEntries()
+        purgeFinishedContinueGhosts()
         return loadAll()
             .filter { Self.belongsInContinue($0) }
             .sorted { $0.lastPlayedAt > $1.lastPlayedAt }
@@ -56,11 +57,20 @@ public enum WatchProgressStore {
         duration > 0 || position > 1
     }
 
+    /// Still in progress — not finished / near-credits leftovers (~98%).
+    public static func hasPartialResume(_ entry: WatchProgressEntry) -> Bool {
+        entry.duration > 0
+            && entry.lastPosition > 5
+            && !entry.isMostlyFinished
+            && entry.progress < 0.90
+    }
+
     private static func belongsInContinue(_ entry: WatchProgressEntry) -> Bool {
         guard let url = entry.url else { return false }
         guard hasEstablishedPlayback(position: entry.lastPosition, duration: entry.duration) else {
             return false
         }
+        guard hasPartialResume(entry) else { return false }
         if url.isFileURL {
             return FileManager.default.fileExists(atPath: url.path)
         }
@@ -74,6 +84,24 @@ public enum WatchProgressStore {
         entries.removeAll { !hasEstablishedPlayback(position: $0.lastPosition, duration: $0.duration) }
         guard entries.count != originalCount else { return }
         save(entries)
+    }
+
+    /// Finish-time leftovers (~98%) and fully-watched rows shouldn't linger in Continue.
+    private static func purgeFinishedContinueGhosts() {
+        var entries = loadAll()
+        var changed = false
+        for index in entries.indices {
+            let entry = entries[index]
+            guard entry.duration > 0 else { continue }
+            // Collapse near-end leftovers to "finished" so they leave Continue.
+            if !entry.isMostlyFinished, entry.progress >= 0.90 {
+                entries[index].lastPosition = entry.duration
+                changed = true
+            }
+        }
+        guard changed else { return }
+        save(entries)
+        EventBus.shared.emit(.watchProgressUpdated)
     }
 
     public static func resumePosition(for url: URL) -> TimeInterval? {
@@ -109,10 +137,15 @@ public enum WatchProgressStore {
             // Never overwrite a real Continue entry with a failed 0:0 open.
             guard established else { return entries[index] }
 
+            let knownDuration = max(duration, entries[index].duration)
+            // Near the end → treat as finished so Continue drops the title.
+            let resolvedPosition = (knownDuration > 0 && position >= knownDuration - 10)
+                ? knownDuration
+                : position
             entries[index].title = item.title
             entries[index].urlString = item.url.absoluteString
-            entries[index].lastPosition = position
-            entries[index].duration = max(duration, entries[index].duration)
+            entries[index].lastPosition = resolvedPosition
+            entries[index].duration = knownDuration
             entries[index].lastPlayedAt = now
             entries[index].playCount += 1
             save(entries)
@@ -124,12 +157,16 @@ public enum WatchProgressStore {
 
         guard established else { return nil }
 
+        let resolvedDuration = max(duration, 0)
+        let resolvedPosition = (resolvedDuration > 0 && position >= resolvedDuration - 10)
+            ? resolvedDuration
+            : position
         let entry = WatchProgressEntry(
             mediaID: id,
             title: item.title,
             urlString: item.url.absoluteString,
-            lastPosition: position,
-            duration: duration,
+            lastPosition: resolvedPosition,
+            duration: resolvedDuration,
             lastPlayedAt: now,
             playCount: 1
         )

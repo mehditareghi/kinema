@@ -19,6 +19,7 @@ public struct LibraryShellView: View {
     @State private var showFileImporter = false
     @State private var showFolderPicker = false
     @State private var removeRootTarget: LibraryRoot?
+    @State private var airAlertToken: UUID?
 
     private var accent: Color { KinemaTheme.accent }
     private var browse: LibraryBrowseState { viewModel.libraryBrowse }
@@ -57,6 +58,14 @@ public struct LibraryShellView: View {
                 viewModel.librarySection = .playbill
             }
             #endif
+            airAlertToken = EventBus.shared.subscribe { event in
+                if case .openPlaybillAir = event {
+                    viewModel.librarySection = .playbill
+                }
+            }
+        }
+        .onDisappear {
+            if let airAlertToken { EventBus.shared.unsubscribe(airAlertToken) }
         }
         #if os(iOS) || os(macOS)
         .fileImporter(
@@ -439,14 +448,17 @@ public struct OpenStreamView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollContentBackground(.hidden)
+            #if os(iOS)
+            .scrollDismissesKeyboard(.interactively)
+            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .kinemaKeyboardDone(focused: $focused)
         #endif
         .onAppear {
             reloadRecentStreams()
-            focused = urlText.isEmpty
         }
         .onChange(of: viewModel.isInPlayer) { wasInPlayer, isInPlayer in
             if wasInPlayer && !isInPlayer {

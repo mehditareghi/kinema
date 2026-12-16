@@ -27,7 +27,9 @@ public struct MediaWatchSnapshot: Sendable, Equatable {
 
     public var hasPartialResume: Bool {
         if let progress, progress.duration > 0 {
-            return !progress.isMostlyFinished && progress.lastPosition > 5
+            return progress.lastPosition > 5
+                && !progress.isMostlyFinished
+                && progress.progress < 0.90
         }
         return playbillProgress?.hasPartialResume == true
     }

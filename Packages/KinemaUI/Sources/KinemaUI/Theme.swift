@@ -475,6 +475,34 @@ public extension View {
     func kinemaComposerButtonStyle() -> some View {
         controlSize(.small)
     }
+
+    /// Adds a keyboard toolbar Done button that clears Bool focus.
+    func kinemaKeyboardDone(focused: FocusState<Bool>.Binding) -> some View {
+        #if os(iOS)
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focused.wrappedValue = false }
+            }
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Adds a keyboard toolbar Done button that clears optional focus.
+    func kinemaKeyboardDone<Value: Hashable>(focused: FocusState<Value?>.Binding) -> some View {
+        #if os(iOS)
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focused.wrappedValue = nil }
+            }
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 public struct KinemaSheetHero: View {

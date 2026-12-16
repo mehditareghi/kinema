@@ -130,6 +130,8 @@ public enum PlaybillStore {
             db.listItems.append(PlaybillListItem(listID: watchlistID, targetID: targetID))
         }
         save(db)
+        BacklotPlaybillSync.noteTrackedChanged(targetID)
+        BacklotPlaybillSync.noteCatalogChanged(targetID)
         rememberShow(showKey: MediaSeriesOrganizer.showKey(forTitle: entry.title), tmdbShowID: entry.tmdbID)
         PlaybillLibraryResolver.indexLibraryMedia(forShowTargetID: targetID)
         EventBus.shared.emit(.playbillUpdated)
@@ -463,14 +465,63 @@ public enum PlaybillStore {
     }
 
     public static func continueItems(limit: Int = 40) -> [PlaybillContinueItem] {
+        // Drop finish-time ghosts (~98%) so Continue never resurrects a completed watch.
+        scrubSupersededPlaybackProgress()
         let db = load()
         let items = db.playbackProgress.compactMap { targetID, progress -> PlaybillContinueItem? in
             guard progress.hasPartialResume,
-                  let entry = db.catalog[targetID] else { return nil }
+                  let entry = db.catalog[targetID],
+                  !isSupersededPlaybackProgress(targetID: targetID, progress: progress, in: db) else {
+                return nil
+            }
             return PlaybillContinueItem(entry: entry, progress: progress)
         }
         .sorted { $0.progress.updatedAt > $1.progress.updatedAt }
         return Array(items.prefix(limit))
+    }
+
+    /// Resume left over from finishing (often ~95–99%) while a full watch already exists.
+    private static func isSupersededPlaybackProgress(
+        targetID: String,
+        progress: TitlePlaybackProgress,
+        in db: PlaybillDatabase
+    ) -> Bool {
+        let fullWatches = db.activities.filter {
+            $0.targetID == targetID && $0.completion == .full
+        }
+        guard let latestFull = fullWatches.max(by: { $0.watchedAt < $1.watchedAt }) else {
+            return false
+        }
+        // Progress stamped at/before the finish (allow small clock skew).
+        if latestFull.watchedAt.addingTimeInterval(120) >= progress.updatedAt {
+            return true
+        }
+        // Near-end leftover after a completed watch — not a mid-episode rewatch.
+        if progress.fraction >= 0.90 {
+            return true
+        }
+        return false
+    }
+
+    /// Persistently remove ghost resumes so they can't reappear from local cache.
+    @discardableResult
+    public static func scrubSupersededPlaybackProgress() -> [String] {
+        var db = load()
+        var removed: [String] = []
+        for (targetID, progress) in db.playbackProgress {
+            guard isSupersededPlaybackProgress(targetID: targetID, progress: progress, in: db) else {
+                continue
+            }
+            db.playbackProgress.removeValue(forKey: targetID)
+            removed.append(targetID)
+        }
+        guard !removed.isEmpty else { return [] }
+        save(db)
+        for key in removed {
+            BacklotPlaybillSync.noteResumeRemoved(key)
+        }
+        EventBus.shared.emit(.playbillUpdated)
+        return removed
     }
 
     public static func updatePlaybackProgress(
@@ -483,6 +534,9 @@ public enum PlaybillStore {
         var db = load()
         if duration > 0, position >= duration - 10 {
             db.playbackProgress.removeValue(forKey: targetID)
+            save(db)
+            BacklotPlaybillSync.noteResumeRemoved(targetID)
+            return
         } else if position > 5 {
             db.playbackProgress[targetID] = TitlePlaybackProgress(
                 position: position,
@@ -492,6 +546,7 @@ public enum PlaybillStore {
             return
         }
         save(db)
+        BacklotPlaybillSync.noteResumeChanged(targetID)
     }
 
     /// Put a confidently identified title into the user's active Playbill as soon
@@ -521,9 +576,13 @@ public enum PlaybillStore {
 
     public static func clearPlaybackProgress(for targetID: String) {
         var db = load()
-        guard db.playbackProgress[targetID] != nil else { return }
+        guard db.playbackProgress[targetID] != nil else {
+            BacklotPlaybillSync.noteResumeRemoved(targetID)
+            return
+        }
         db.playbackProgress.removeValue(forKey: targetID)
         save(db)
+        BacklotPlaybillSync.noteResumeRemoved(targetID)
     }
 
     public static func isWatched(targetID: String) -> Bool {
@@ -638,6 +697,7 @@ public enum PlaybillStore {
         let resolved = db.catalog[entry.id].map { mergeCatalogEntry(existing: $0, incoming: entry) } ?? entry
         db.catalog[entry.id] = resolved
         save(db)
+        BacklotPlaybillSync.noteCatalogChanged(resolved.id)
         return resolved
     }
 
@@ -727,6 +787,11 @@ public enum PlaybillStore {
             consumeWatchLaterAndStartSeries(for: entry, in: &db)
         }
         save(db)
+        BacklotPlaybillSync.noteActivityChanged(activity.id)
+        BacklotPlaybillSync.noteCatalogChanged(targetID)
+        if completion == .full {
+            BacklotPlaybillSync.noteResumeRemoved(targetID)
+        }
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
         return activity
@@ -745,6 +810,7 @@ public enum PlaybillStore {
         var logged = 0
         var loggedIDs: [String] = []
 
+        var loggedActivityIDs: [UUID] = []
         for targetID in targetIDs {
             guard let entry = db.catalog[targetID], entry.kind != .tvShow else { continue }
             if completion == .full,
@@ -762,6 +828,7 @@ public enum PlaybillStore {
                 watchedSeconds: nil
             )
             db.activities.append(activity)
+            loggedActivityIDs.append(activity.id)
             if completion == .full {
                 db.playbackProgress.removeValue(forKey: targetID)
                 consumeWatchLaterAndStartSeries(for: entry, in: &db)
@@ -772,6 +839,15 @@ public enum PlaybillStore {
 
         guard logged > 0 else { return 0 }
         save(db)
+        for activityID in loggedActivityIDs {
+            BacklotPlaybillSync.noteActivityChanged(activityID)
+        }
+        for targetID in loggedIDs {
+            BacklotPlaybillSync.noteCatalogChanged(targetID)
+            if completion == .full {
+                BacklotPlaybillSync.noteResumeRemoved(targetID)
+            }
+        }
         let lastLoggedID = loggedIDs.last
         Task { @MainActor in
             await Task.yield()
@@ -913,6 +989,7 @@ public enum PlaybillStore {
         db.activities.removeAll { $0.id == id }
         guard db.activities.count != original else { return nil }
         save(db)
+        BacklotPlaybillSync.noteActivityRemoved(id)
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: removed.targetID)
         return PlaybillWatchRemovalSnapshot(activities: [removed])
@@ -939,6 +1016,9 @@ public enum PlaybillStore {
         db.activities.removeAll { $0.targetID == targetID }
         db.playbackProgress.removeValue(forKey: targetID)
         save(db)
+        for activity in removedActivities {
+            BacklotPlaybillSync.noteActivityRemoved(activity.id)
+        }
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
         return snapshot
@@ -970,6 +1050,9 @@ public enum PlaybillStore {
             db.playbackProgress.removeValue(forKey: targetID)
         }
         save(db)
+        for activity in removedActivities {
+            BacklotPlaybillSync.noteActivityRemoved(activity.id)
+        }
         EventBus.shared.emit(.playbillUpdated)
         for targetID in targetIDs {
             MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
@@ -998,6 +1081,9 @@ public enum PlaybillStore {
 
         guard changed else { return }
         save(db)
+        for activity in snapshot.activities {
+            BacklotPlaybillSync.noteActivityChanged(activity.id)
+        }
         EventBus.shared.emit(.playbillUpdated)
         for targetID in targetIDs {
             MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
@@ -1119,64 +1205,112 @@ public enum PlaybillStore {
 
     public static func exportBackup() throws -> Data {
         let db = load()
-        let encoder = JSONEncoder()
+        let encoder = PlaybillJSON.makeEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(db)
     }
 
     public static func importBackup(from data: Data, merge: Bool) throws -> Int {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let imported = try decoder.decode(PlaybillDatabase.self, from: data)
+        try mergeCloudSnapshot(from: data, replaceMissingLocalOnly: !merge)
+    }
 
-        var db = merge ? load() : PlaybillDatabase()
+    /// Merge a Backlot / backup v8 document by stable IDs (no duplicate activities).
+    /// - Existing UUID rows are updated in place from the cloud copy.
+    /// - Local-only rows (unknown UUID) are kept.
+    @discardableResult
+    public static func mergeCloudSnapshot(
+        from data: Data,
+        replaceMissingLocalOnly: Bool = false
+    ) throws -> Int {
+        let imported = try PlaybillJSON.makeDecoder().decode(PlaybillDatabase.self, from: data)
+
+        var db = replaceMissingLocalOnly ? PlaybillDatabase() : load()
         var added = 0
 
         for (key, entry) in imported.catalog {
-            if db.catalog[key] == nil || !merge {
+            if let existing = db.catalog[key] {
+                db.catalog[key] = mergeCatalogEntry(existing: existing, incoming: entry)
+            } else {
                 db.catalog[key] = entry
             }
         }
 
-        let existingIDs = Set(db.activities.map(\.id))
+        var activitiesByID = Dictionary(uniqueKeysWithValues: db.activities.map { ($0.id, $0) })
         for activity in imported.activities {
-            if !existingIDs.contains(activity.id) {
-                db.activities.append(activity)
+            if activitiesByID[activity.id] == nil {
                 added += 1
             }
+            activitiesByID[activity.id] = activity
         }
+        db.activities = Array(activitiesByID.values)
 
-        let existingLinks = Set(db.mediaLinks.map(\.id))
-        for link in imported.mediaLinks where !existingLinks.contains(link.id) {
-            db.mediaLinks.append(link)
+        var linksByID = Dictionary(uniqueKeysWithValues: db.mediaLinks.map { ($0.id, $0) })
+        for link in imported.mediaLinks {
+            linksByID[link.id] = link
         }
+        db.mediaLinks = Array(linksByID.values)
 
-        let existingMemories = Set(db.showMemories.map(\.showKey))
-        for memory in imported.showMemories where !existingMemories.contains(memory.showKey) {
-            db.showMemories.append(memory)
+        var memoriesByKey = Dictionary(uniqueKeysWithValues: db.showMemories.map { ($0.showKey, $0) })
+        for memory in imported.showMemories {
+            memoriesByKey[memory.showKey] = memory
         }
+        db.showMemories = Array(memoriesByKey.values)
 
-        for progress in imported.playbackProgress {
-            if db.playbackProgress[progress.key] == nil || !merge {
-                db.playbackProgress[progress.key] = progress.value
+        for (key, progress) in imported.playbackProgress {
+            if let existing = db.playbackProgress[key] {
+                if progress.updatedAt >= existing.updatedAt {
+                    db.playbackProgress[key] = progress
+                }
+            } else {
+                db.playbackProgress[key] = progress
             }
         }
 
-        let existingTracked = Set(db.trackedShows.map(\.targetID))
-        for tracked in imported.trackedShows where !existingTracked.contains(tracked.targetID) {
-            db.trackedShows.append(tracked)
+        var trackedByID = Dictionary(uniqueKeysWithValues: db.trackedShows.map { ($0.targetID, $0) })
+        for tracked in imported.trackedShows {
+            trackedByID[tracked.targetID] = tracked
+        }
+        db.trackedShows = Array(trackedByID.values)
+
+        // Prefer cloud list UUIDs (incl. system lists) so listItems keep working.
+        var listsByID = Dictionary(uniqueKeysWithValues: db.lists.map { ($0.id, $0) })
+        for list in imported.lists {
+            listsByID[list.id] = list
+        }
+        // Drop local system lists that don't match cloud UUIDs when cloud provided them.
+        if imported.lists.contains(where: { $0.systemKind != nil }) {
+            let cloudSystemKinds = Set(imported.lists.compactMap(\.systemKind))
+            listsByID = listsByID.filter { _, list in
+                guard let kind = list.systemKind else { return true }
+                if cloudSystemKinds.contains(kind) {
+                    return imported.lists.contains { $0.id == list.id }
+                }
+                return true
+            }
+        }
+        db.lists = Array(listsByID.values)
+
+        var itemsByID = Dictionary(uniqueKeysWithValues: db.listItems.map { ($0.id, $0) })
+        for item in imported.listItems {
+            itemsByID[item.id] = item
+        }
+        db.listItems = Array(itemsByID.values)
+
+        for (key, snap) in imported.showMetadataSnapshots {
+            if let existing = db.showMetadataSnapshots[key] {
+                if snap.updatedAt >= existing.updatedAt {
+                    db.showMetadataSnapshots[key] = snap
+                }
+            } else {
+                db.showMetadataSnapshots[key] = snap
+            }
         }
 
-        let existingListIDs = Set(db.lists.map(\.id))
-        for list in imported.lists where !list.isSystem && !existingListIDs.contains(list.id) {
-            db.lists.append(list)
+        var pendingByID = Dictionary(uniqueKeysWithValues: db.pendingWatchResolutions.map { ($0.id, $0) })
+        for pending in imported.pendingWatchResolutions {
+            pendingByID[pending.id] = pending
         }
-
-        let existingListItemIDs = Set(db.listItems.map(\.id))
-        for item in imported.listItems where !existingListItemIDs.contains(item.id) {
-            db.listItems.append(item)
-        }
+        db.pendingWatchResolutions = Array(pendingByID.values)
 
         ensureSystemLists(in: &db)
         _ = repairWatchedSeriesTracking(in: &db)
@@ -1188,6 +1322,184 @@ public enum PlaybillStore {
     public static func replaceDatabase(_ database: PlaybillDatabase) {
         save(database)
         EventBus.shared.emit(.playbillUpdated)
+    }
+
+    // MARK: - Remote resource apply (paginated API)
+
+    @discardableResult
+    public static func applyRemoteActivities(_ results: [Any]) throws -> Int {
+        let items: [WatchActivity] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        var byID = Dictionary(uniqueKeysWithValues: db.activities.map { ($0.id, $0) })
+        var added = 0
+        var removed = 0
+        var clearedResume = false
+        for item in items {
+            if item.deletedAt != nil {
+                if byID.removeValue(forKey: item.id) != nil {
+                    removed += 1
+                }
+                continue
+            }
+            var live = item
+            live.deletedAt = nil
+            if byID[live.id] == nil { added += 1 }
+            byID[live.id] = live
+            // Full remote watches drop any older local resume ghosts for that title.
+            if live.completion == .full,
+               let progress = db.playbackProgress[live.targetID],
+               progress.updatedAt <= live.watchedAt {
+                db.playbackProgress.removeValue(forKey: live.targetID)
+                clearedResume = true
+            }
+        }
+        db.activities = Array(byID.values)
+        save(db, notifyRemote: false)
+        if added + removed > 0 || clearedResume {
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return added + removed
+    }
+
+    @discardableResult
+    public static func applyRemoteCatalog(_ results: [Any]) throws -> Int {
+        let items: [CatalogEntry] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        for entry in items {
+            if let existing = db.catalog[entry.id] {
+                db.catalog[entry.id] = mergeCatalogEntry(existing: existing, incoming: entry)
+            } else {
+                db.catalog[entry.id] = entry
+            }
+        }
+        save(db, notifyRemote: false)
+        EventBus.shared.emit(.playbillUpdated)
+        return items.count
+    }
+
+    @discardableResult
+    public static func applyRemoteTracked(_ results: [Any]) throws -> Int {
+        let items: [TrackedShow] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        var byID = Dictionary(uniqueKeysWithValues: db.trackedShows.map { ($0.targetID, $0) })
+        for item in items { byID[item.targetID] = item }
+        db.trackedShows = Array(byID.values)
+        save(db, notifyRemote: false)
+        EventBus.shared.emit(.playbillUpdated)
+        return items.count
+    }
+
+    @discardableResult
+    public static func applyRemoteLists(_ results: [Any]) throws -> Int {
+        let items: [PlaybillList] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        var byID = Dictionary(uniqueKeysWithValues: db.lists.map { ($0.id, $0) })
+        for item in items { byID[item.id] = item }
+        db.lists = Array(byID.values)
+        ensureSystemLists(in: &db)
+        save(db, notifyRemote: false)
+        EventBus.shared.emit(.playbillUpdated)
+        return items.count
+    }
+
+    @discardableResult
+    public static func applyRemoteListItems(_ results: [Any]) throws -> Int {
+        let items: [PlaybillListItem] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        var byID = Dictionary(uniqueKeysWithValues: db.listItems.map { ($0.id, $0) })
+        for item in items { byID[item.id] = item }
+        db.listItems = Array(byID.values)
+        save(db, notifyRemote: false)
+        EventBus.shared.emit(.playbillUpdated)
+        return items.count
+    }
+
+    @discardableResult
+    public static func applyRemoteMemories(_ results: [Any]) throws -> Int {
+        let items: [ShowMatchMemory] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        var byKey = Dictionary(uniqueKeysWithValues: db.showMemories.map { ($0.showKey, $0) })
+        for item in items { byKey[item.showKey] = item }
+        db.showMemories = Array(byKey.values)
+        save(db, notifyRemote: false)
+        return items.count
+    }
+
+    @discardableResult
+    public static func applyRemoteResume(_ results: [Any]) throws -> Int {
+        guard !results.isEmpty else { return 0 }
+        var db = load()
+        var applied = 0
+        for raw in results {
+            guard let obj = raw as? [String: Any] else { continue }
+            let key = (obj["stableKey"] as? String) ?? (obj["targetID"] as? String)
+            guard let key, !key.isEmpty else { continue }
+            let position = (obj["position"] as? Double) ?? (obj["position"] as? Int).map(Double.init) ?? 0
+            let duration = (obj["duration"] as? Double) ?? (obj["duration"] as? Int).map(Double.init) ?? 0
+            let updatedAt: Date
+            if let rawDate = obj["updatedAt"] as? String {
+                updatedAt = PlaybillJSON.parseDateString(rawDate) ?? Date()
+            } else {
+                updatedAt = Date()
+            }
+            let incoming = TitlePlaybackProgress(position: position, duration: duration, updatedAt: updatedAt)
+            // Ignore resume superseded by a full watch (ghost ~98% after finish).
+            if isSupersededPlaybackProgress(targetID: key, progress: incoming, in: db) {
+                if db.playbackProgress.removeValue(forKey: key) != nil {
+                    applied += 1
+                }
+                continue
+            }
+            if let existing = db.playbackProgress[key], existing.updatedAt > incoming.updatedAt {
+                continue
+            }
+            db.playbackProgress[key] = incoming
+            applied += 1
+        }
+        if applied > 0 {
+            save(db, notifyRemote: false)
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return applied
+    }
+
+    @discardableResult
+    public static func applyRemoteSnapshots(_ results: [Any]) throws -> Int {
+        let items: [PlaybillShowMetadataSnapshot] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        for item in items {
+            if let existing = db.showMetadataSnapshots[item.showTargetID],
+               existing.updatedAt > item.updatedAt {
+                continue
+            }
+            db.showMetadataSnapshots[item.showTargetID] = item
+        }
+        save(db, notifyRemote: false)
+        return items.count
+    }
+
+    @discardableResult
+    public static func applyRemoteMediaLinks(_ results: [Any]) throws -> Int {
+        let items: [MediaLink] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        var byID = Dictionary(uniqueKeysWithValues: db.mediaLinks.map { ($0.id, $0) })
+        for item in items { byID[item.id] = item }
+        db.mediaLinks = Array(byID.values)
+        save(db, notifyRemote: false)
+        return items.count
+    }
+
+    private static func decodeArray<T: Decodable>(_ results: [Any]) throws -> [T] {
+        let data = try JSONSerialization.data(withJSONObject: results)
+        return try PlaybillJSON.makeDecoder().decode([T].self, from: data)
     }
 
     private static func storeURL() -> URL {
@@ -1495,9 +1807,7 @@ public enum PlaybillStore {
             memoryCache = fresh
             return fresh
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let decoded = try? decoder.decode(PlaybillDatabase.self, from: data) else {
+        guard let decoded = try? PlaybillJSON.makeDecoder().decode(PlaybillDatabase.self, from: data) else {
             var fresh = PlaybillDatabase()
             ensureSystemLists(in: &fresh)
             memoryCache = fresh
@@ -1522,7 +1832,8 @@ public enum PlaybillStore {
     private static func save(
         _ database: PlaybillDatabase,
         invalidateDerivedCaches: Bool = true,
-        pruneWatchlist: Bool = true
+        pruneWatchlist: Bool = true,
+        notifyRemote: Bool = true
     ) {
         var database = database
         ensureSystemLists(in: &database)
@@ -1531,14 +1842,16 @@ public enum PlaybillStore {
         }
         memoryCache = database
         let url = storeURL()
-        let encoder = JSONEncoder()
         // Avoid sortedKeys — catastrophic on large Trakt-imported catalogs.
-        encoder.dateEncodingStrategy = .iso8601
+        let encoder = PlaybillJSON.makeEncoder()
         guard let data = try? encoder.encode(database) else { return }
         try? data.write(to: url, options: .atomic)
         if invalidateDerivedCaches {
             PlaybillShowProgress.invalidateWatchedEpisodeCache()
             PlaybillShowFeedBuilder.invalidateRecentWatchedEpisodeCache()
+        }
+        if notifyRemote {
+            BacklotPlaybillSync.schedulePushAfterLocalSave()
         }
     }
 

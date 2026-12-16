@@ -4,6 +4,7 @@ public struct KinemaDeepLink: Sendable, Equatable {
     public enum Action: String, Sendable {
         case open
         case weblink
+        case playbill
     }
 
     public let action: Action
@@ -13,6 +14,8 @@ public struct KinemaDeepLink: Sendable, Equatable {
     public let fullScreen: Bool
     public let enqueue: Bool
     public let mpvOptions: [String: String]
+    /// Playbill section raw value when `action == .playbill` (e.g. `air`).
+    public let playbillSection: String?
 
     public init(
         action: Action,
@@ -21,7 +24,8 @@ public struct KinemaDeepLink: Sendable, Equatable {
         pip: Bool = false,
         fullScreen: Bool = false,
         enqueue: Bool = false,
-        mpvOptions: [String: String] = [:]
+        mpvOptions: [String: String] = [:],
+        playbillSection: String? = nil
     ) {
         self.action = action
         self.mediaURL = mediaURL
@@ -30,6 +34,7 @@ public struct KinemaDeepLink: Sendable, Equatable {
         self.fullScreen = fullScreen
         self.enqueue = enqueue
         self.mpvOptions = mpvOptions
+        self.playbillSection = playbillSection
     }
 }
 
@@ -39,8 +44,12 @@ public enum DeepLinkParser {
 
         let action: KinemaDeepLink.Action
         switch url.host?.lowercased() {
-        case "open", "weblink":
-            action = url.host?.lowercased() == "weblink" ? .weblink : .open
+        case "open":
+            action = .open
+        case "weblink":
+            action = .weblink
+        case "playbill":
+            action = .playbill
         default:
             return nil
         }
@@ -55,6 +64,7 @@ public enum DeepLinkParser {
         var fullScreen = false
         var enqueue = false
         var mpvOptions: [String: String] = [:]
+        var playbillSection: String?
 
         for item in components.queryItems ?? [] {
             switch item.name.lowercased() {
@@ -70,6 +80,8 @@ public enum DeepLinkParser {
                 fullScreen = item.value == "1" || item.value?.lowercased() == "true"
             case "enqueue":
                 enqueue = item.value == "1" || item.value?.lowercased() == "true"
+            case "section":
+                playbillSection = item.value?.lowercased()
             default:
                 if item.name.hasPrefix("mpv_"), let value = item.value {
                     let key = String(item.name.dropFirst(4)).replacingOccurrences(of: "_", with: "-")
@@ -85,7 +97,8 @@ public enum DeepLinkParser {
             pip: pip,
             fullScreen: fullScreen,
             enqueue: enqueue,
-            mpvOptions: mpvOptions
+            mpvOptions: mpvOptions,
+            playbillSection: playbillSection
         )
     }
 

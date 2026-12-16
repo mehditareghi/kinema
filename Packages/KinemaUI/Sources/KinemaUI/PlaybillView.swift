@@ -14,16 +14,18 @@ import UIKit
 
 enum PlaybillSection: String, CaseIterable, Identifiable {
     case timeline
+    case air
     case diary
+    case stats
     case lists
     case search
-    case stats
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .timeline: return KinemaCopy.playbillTimeline
+        case .air: return "On the air"
         case .diary: return "My Playbill"
         case .lists: return KinemaCopy.playbillLists
         case .search: return KinemaCopy.playbillSearch
@@ -31,27 +33,40 @@ enum PlaybillSection: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Compact tab label for phone chrome.
+    var shortTitle: String {
+        switch self {
+        case .timeline: return "Up next"
+        case .air: return "Air"
+        case .diary: return "Library"
+        case .stats: return "Reel"
+        case .lists: return "Lists"
+        case .search: return "Search"
+        }
+    }
+
     var subtitle: String {
         switch self {
-        case .timeline: return "What comes next, with your viewing history just behind the playhead."
+        case .timeline: return "Your next episodes, ordered by what you watched last."
+        case .air: return "What just dropped, and what’s airing next."
         case .diary: return "Everything you follow, grouped by where it stands—not by individual episode."
         case .lists: return "Watchlists and collections, made for choosing what comes next."
         case .search: return "Find a film or series and bring it into your Playbill."
-        case .stats: return "The story your viewing leaves behind."
+        case .stats: return "Audience pulse, year calendar, and a date-ranged chapter of your watching."
         }
     }
 
     var icon: String {
         switch self {
         case .timeline: return "play.fill"
+        case .air: return "calendar"
         case .diary: return "rectangle.stack.fill"
         case .lists: return "list.bullet.rectangle"
         case .search: return "magnifyingglass"
-        case .stats: return "film.fill"
+        case .stats: return "chart.bar.fill"
         }
     }
 }
-
 
 enum PlaybillRoute: Hashable {
     case title(CatalogEntry, UUID?)
@@ -95,7 +110,6 @@ public struct PlaybillView: View {
     @Bindable var viewModel: PlayerViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var section: PlaybillSection = .timeline
-    @State private var apiKey = PlaybillPreferencesStore.tmdbAPIKey
     @State private var configured = PlaybillPreferencesStore.isConfigured
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var pendingIdentificationCount = 0
@@ -132,7 +146,14 @@ public struct PlaybillView: View {
             refreshConfigured()
             refreshOfflineStatus()
             statusToken = EventBus.shared.subscribe { event in
-                if case .playbillUpdated = event { refreshOfflineStatus() }
+                switch event {
+                case .playbillUpdated:
+                    refreshOfflineStatus()
+                case .openPlaybillAir:
+                    withAnimation(.easeInOut(duration: 0.18)) { section = .air }
+                default:
+                    break
+                }
             }
             if connectivity.isOnline {
                 Task {
@@ -163,7 +184,6 @@ public struct PlaybillView: View {
 
     private func refreshConfigured() {
         configured = PlaybillPreferencesStore.isConfigured
-        apiKey = PlaybillPreferencesStore.tmdbAPIKey
     }
 
     private func refreshOfflineStatus() {
@@ -172,7 +192,7 @@ public struct PlaybillView: View {
 
     private var offlineStatusStrip: some View {
         HStack(spacing: 9) {
-            Image(systemName: !connectivity.isOnline ? "wifi.slash" : (pendingIdentificationCount > 0 ? "exclamationmark.arrow.triangle.2.circlepath" : "key"))
+            Image(systemName: !connectivity.isOnline ? "wifi.slash" : (pendingIdentificationCount > 0 ? "exclamationmark.arrow.triangle.2.circlepath" : "person.crop.circle"))
                 .foregroundStyle(!connectivity.isOnline ? KinemaTheme.brass : KinemaTheme.secondaryText)
             Text(statusMessage)
                 .font(KinemaType.metadata)
@@ -184,7 +204,7 @@ public struct PlaybillView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             } else if !configured {
-                Button("Set up") { viewModel.openPlaybillSettings() }
+                Button("Sign in") { viewModel.openPlaybillSettings() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
@@ -206,10 +226,50 @@ public struct PlaybillView: View {
         if pendingIdentificationCount > 0 {
             return "\(pendingIdentificationCount) saved watch\(pendingIdentificationCount == 1 ? " needs" : "es need") title identification."
         }
-        return "Add a TMDB key to discover and refresh titles. Saved watching data remains available."
+        return "Sign in to Backlot to discover and refresh titles. Saved watching data remains available."
     }
 
+    private var isCompact: Bool { horizontalSizeClass == .compact }
+
     private var masthead: some View {
+        Group {
+            if isCompact {
+                compactMasthead
+            } else {
+                regularMasthead
+            }
+        }
+        .padding(.horizontal, pagePadding)
+        .padding(.top, isCompact ? 10 : 22)
+        .padding(.bottom, isCompact ? 8 : 18)
+        .background(KinemaTheme.cardBackground.opacity(0.34))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(KinemaTheme.hairline.opacity(0.75)).frame(height: 0.6)
+        }
+    }
+
+    /// Phone: brand strip only — section title already lives in the tab picker.
+    private var compactMasthead: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "ticket.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(KinemaTheme.brass)
+                .rotationEffect(.degrees(-12))
+            Text("PLAYBILL")
+                .font(KinemaType.eyebrow)
+                .tracking(2.0)
+                .foregroundStyle(KinemaTheme.brass)
+            Spacer(minLength: 8)
+            Text(section.title)
+                .font(KinemaType.metadataStrong)
+                .foregroundStyle(KinemaTheme.paper)
+                .contentTransition(.opacity)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Playbill, \(section.title)")
+    }
+
+    private var regularMasthead: some View {
         HStack(alignment: .bottom, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
@@ -238,23 +298,60 @@ public struct PlaybillView: View {
                 .foregroundStyle(KinemaTheme.secondaryText.opacity(0.7))
                 .padding(.bottom, 5)
         }
-        .padding(.horizontal, pagePadding)
-        .padding(.top, 22)
-        .padding(.bottom, 18)
-        .background(KinemaTheme.cardBackground.opacity(0.34))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(KinemaTheme.hairline.opacity(0.75)).frame(height: 0.6)
-        }
     }
 
     private var sectionPicker: some View {
+        Group {
+            if isCompact {
+                compactSectionPicker
+            } else {
+                regularSectionPicker
+            }
+        }
+        .background(KinemaTheme.cardBackground.opacity(0.18))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(KinemaTheme.hairline.opacity(0.55)).frame(height: 0.6)
+        }
+    }
+
+    /// Phone: equal-width icon tabs — no horizontal scroll, no giant underlines.
+    private var compactSectionPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(PlaybillSection.allCases) { item in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { section = item }
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 15, weight: section == item ? .semibold : .regular))
+                        Text(item.shortTitle)
+                            .font(.system(size: 10, weight: section == item ? .semibold : .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(section == item ? KinemaTheme.paper : KinemaTheme.secondaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(section == item ? accent.opacity(0.14) : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(section == item ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+
+    private var regularSectionPicker: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 ForEach(PlaybillSection.allCases) { item in
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            section = item
-                        }
+                        withAnimation(.easeInOut(duration: 0.18)) { section = item }
                     } label: {
                         VStack(spacing: 8) {
                             Label(item.title, systemImage: item.icon)
@@ -273,22 +370,31 @@ public struct PlaybillView: View {
             }
             .padding(.horizontal, pagePadding)
         }
-        .background(KinemaTheme.cardBackground.opacity(0.18))
     }
 
     @ViewBuilder
     private var pageContent: some View {
         Group {
-            if section == .timeline {
+            switch section {
+            case .timeline:
                 PlaybillTimelineTab(viewModel: viewModel)
-            } else {
+            case .air:
+                PlaybillOnTheAirTab()
+            case .stats:
+                PlaybillStatsSection()
+            case .search:
+                PlaybillSearchSection(viewModel: viewModel)
+            default:
                 ScrollView {
                     sectionContent
                         .padding(.horizontal, pagePadding)
-                        .padding(.top, 24)
+                        .padding(.top, isCompact ? 12 : 24)
                         .padding(.bottom, 36)
                 }
                 .scrollContentBackground(.hidden)
+                #if os(iOS)
+                .scrollDismissesKeyboard(.interactively)
+                #endif
             }
         }
         .id(section)
@@ -299,11 +405,10 @@ public struct PlaybillView: View {
     @ViewBuilder
     private var sectionContent: some View {
         switch section {
-        case .timeline: EmptyView()
+        case .timeline, .air: EmptyView()
         case .diary: PlaybillMyPlaybillProfileSection(viewModel: viewModel)
         case .lists: PlaybillListsSection(viewModel: viewModel, horizontalSizeClass: horizontalSizeClass)
-        case .search: PlaybillSearchSection(viewModel: viewModel)
-        case .stats: PlaybillStatsSection()
+        case .search, .stats: EmptyView()
         }
     }
 
@@ -337,65 +442,52 @@ public struct PlaybillView: View {
 
 struct PlaybillTimelineTab: View {
     @Bindable var viewModel: PlayerViewModel
-    @State private var showFeeds: [PlaybillShowFeed] = []
-    @State private var auxSections: [PlaybillTimelineSection] = []
+    @State private var sections: [PlaybillProgrammeSection] = []
+    @State private var historyDays: [PlaybillTimelineSection] = []
     @State private var isLoading = true
     @State private var playbillToken: UUID?
     @State private var feedSyncTask: Task<Void, Never>?
-    @State private var auxSyncTask: Task<Void, Never>?
-    @State private var didSetInitialPosition = false
 
-    private var accent: Color { KinemaTheme.accent }
     private var isEmpty: Bool {
-        !isLoading && showFeeds.isEmpty && auxSections.isEmpty
+        !isLoading && sections.allSatisfy(\.items.isEmpty) && historyDays.isEmpty
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    if isLoading && showFeeds.isEmpty {
-                        loadingProgramme
-                    } else if isEmpty {
-                        emptyTimeline
-                    } else {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 28) {
+                if isLoading && sections.isEmpty && historyDays.isEmpty {
+                    loadingProgramme
+                } else if isEmpty {
+                    emptyTimeline
+                } else {
+                    if !sections.allSatisfy(\.items.isEmpty) {
                         PlaybillProgrammeTimeline(
-                            feeds: showFeeds,
-                            history: auxSections
-                                .filter { $0.kind == .history }
-                                .flatMap(\.items),
+                            sections: sections,
                             viewModel: viewModel
                         )
+                    }
 
-                        ForEach(auxSections.filter { $0.kind == .continueWatching }) { section in
-                            auxSectionBlock(section)
-                        }
+                    if !historyDays.isEmpty {
+                        PlaybillRecentlyWatchedSection(days: historyDays)
                     }
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 22)
-                .padding(.bottom, 44)
             }
-            .scrollContentBackground(.hidden)
-            .onChange(of: isLoading) { wasLoading, loading in
-                guard wasLoading, !loading, !didSetInitialPosition else { return }
-                didSetInitialPosition = true
-                DispatchQueue.main.async {
-                    proxy.scrollTo(PlaybillProgrammeTimeline.nowAnchor, anchor: .top)
-                }
-            }
+            .padding(.horizontal, 28)
+            .padding(.top, 18)
+            .padding(.bottom, 44)
+            .animation(.spring(response: 0.45, dampingFraction: 0.88), value: sections.map(\.id))
+            .animation(.spring(response: 0.45, dampingFraction: 0.88), value: historyDays.map(\.id))
         }
+        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task {
-            await loadInitialFeeds()
-        }
+        .task { await loadProgramme(forceNetwork: true) }
         .onAppear {
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
                 case .playbillUpdated:
-                    syncShowFeedsLightweight()
+                    reloadProgrammeDebounced(warm: true)
                 case .watchProgressUpdated:
-                    reloadAuxSectionsDebounced()
+                    reloadProgrammeDebounced(warm: false)
                 default:
                     break
                 }
@@ -403,7 +495,6 @@ struct PlaybillTimelineTab: View {
         }
         .onDisappear {
             feedSyncTask?.cancel()
-            auxSyncTask?.cancel()
             if let playbillToken { EventBus.shared.unsubscribe(playbillToken) }
         }
     }
@@ -432,153 +523,54 @@ struct PlaybillTimelineTab: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder
-    private func auxSectionBlock(_ section: PlaybillTimelineSection) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            KinemaSectionTitle(section.title, systemImage: icon(for: section.kind))
-            if let subtitle = section.subtitle {
-                Text(subtitle)
-                    .font(KinemaType.metadata)
-                    .foregroundStyle(KinemaTheme.secondaryText)
-            }
-
-            VStack(spacing: 0) {
-                ForEach(section.items) { row in
-                    PlaybillTimelineSimpleRow(
-                        row: row,
-                        accent: accent,
-                        isWatched: section.kind == .history,
-                        onTap: { openAuxRow(row, in: section) },
-                        onPlay: playAction(for: row, in: section)
-                    )
-                    if row.id != section.items.last?.id {
-                        Divider().padding(.leading, 62)
-                    }
-                }
-            }
-            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(KinemaTheme.hairline.opacity(0.72), lineWidth: 0.6)
-            }
-        }
-    }
-
-    private func icon(for kind: PlaybillTimelineSectionKind) -> String {
-        switch kind {
-        case .catchUp, .upNext: return "play.circle"
-        case .continueWatching: return "pause.circle"
-        case .history: return "clock.arrow.circlepath"
-        }
-    }
-
-    private func playAction(for row: PlaybillTimelineRow, in section: PlaybillTimelineSection) -> (() -> Void)? {
-        guard section.kind == .continueWatching || section.kind == .history else { return nil }
-        guard PlaybillLibraryResolver.hasLinkedMedia(for: row.entry.id) else { return nil }
-        return { playShowEntry(row.entry, viewModel: viewModel) }
-    }
-
-    private func openAuxRow(_ row: PlaybillTimelineRow, in section: PlaybillTimelineSection) {
-        if section.kind == .continueWatching {
-            playShowEntry(row.entry, viewModel: viewModel)
-        }
-    }
-
-    private func loadInitialFeeds() async {
-        // Paint Playbill chrome first — never do store/TMDB work before the first frame.
-        isLoading = true
-        await Task.yield()
-
-        let feeds = PlaybillShowFeedBuilder.buildLightweight()
-        let aux = PlaybillTimelineBuilder.buildContinueAndHistory(limitHistory: 40)
-        showFeeds = feeds
-        auxSections = aux
-        isLoading = false
-
-        // Discover all matching episode files in one library walk. This makes the
-        // Up Next play action deterministic even when a file has never been opened.
-        await Task.yield()
-        PlaybillLibraryResolver.indexLibraryMedia(
-            forShowTargetIDs: feeds.map { $0.show.id }
-        )
-        showFeeds = PlaybillShowFeedBuilder.buildLightweight()
-
-        // Single local write for false Completed — no per-show reconcile / TMDB.
-        await Task.yield()
-        if PlaybillStore.demoteIncompleteCompletedShows(notify: false) > 0 {
-            showFeeds = PlaybillShowFeedBuilder.buildLightweight()
-        }
-    }
-
-    private func reloadFeeds(reindexLibrary: Bool = false) {
-        isLoading = showFeeds.isEmpty
-        Task {
-            if reindexLibrary {
-                let lightweight = PlaybillShowFeedBuilder.buildLightweight()
-                let auxiliary = PlaybillTimelineBuilder.buildContinueAndHistory()
-                await MainActor.run {
-                    showFeeds = lightweight
-                    auxSections = auxiliary
+    private func loadProgramme(forceNetwork: Bool) async {
+        if sections.isEmpty { isLoading = true }
+        // Prefer last Backlot payload so artwork doesn't flash through a local rebuild.
+        if sections.isEmpty {
+            refreshHistory()
+            if let cached = BacklotProgrammeClient.cached(), !cached.sections.isEmpty {
+                sections = cached.sections
+                isLoading = false
+            } else if !BacklotAuthStore.isSignedIn {
+                let local = PlaybillProgrammeBuilder.buildLocal()
+                if !local.sections.isEmpty {
+                    sections = local.sections
                     isLoading = false
                 }
-                await PlaybillStore.reindexTrackedShowsLibraryMediaAsync()
-            }
-            // Never call build() here — that warms TMDB for every show and freezes the UI.
-            let feeds = PlaybillShowFeedBuilder.buildLightweight()
-            let auxiliary = PlaybillTimelineBuilder.buildContinueAndHistory()
-            await MainActor.run {
-                showFeeds = feeds
-                auxSections = auxiliary
-                isLoading = false
             }
         }
+        let (payload, _) = await PlaybillProgrammeBuilder.load(forceNetwork: forceNetwork)
+        guard !Task.isCancelled else { return }
+        let next = payload.sections
+        let sameIDs = sections.map(\.id) == next.map(\.id)
+            && sections.flatMap(\.items).map(\.id) == next.flatMap(\.items).map(\.id)
+            && sections.flatMap(\.items).map(\.nextEpisode.posterPath) == next.flatMap(\.items).map(\.nextEpisode.posterPath)
+        if sameIDs {
+            sections = next
+        } else {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                sections = next
+            }
+        }
+        refreshHistory()
+        isLoading = false
     }
 
-    private func syncShowFeedsLightweight() {
+    private func refreshHistory() {
+        historyDays = PlaybillTimelineBuilder.buildContinueAndHistory(limitHistory: 40)
+            .filter { $0.kind == .history }
+    }
+
+    private func reloadProgrammeDebounced(warm: Bool) {
         feedSyncTask?.cancel()
         feedSyncTask = Task {
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            try? await Task.sleep(nanoseconds: 200_000_000)
             guard !Task.isCancelled else { return }
-            let refreshed = PlaybillShowFeedBuilder.buildLightweight()
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                showFeeds = refreshed
-                isLoading = false
-            }
+            await loadProgramme(forceNetwork: warm)
         }
-    }
-
-    private func reloadAuxSectionsDebounced() {
-        auxSyncTask?.cancel()
-        auxSyncTask = Task {
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            guard !Task.isCancelled else { return }
-            let auxiliary = PlaybillTimelineBuilder.buildContinueAndHistory()
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                auxSections = auxiliary
-            }
-        }
-    }
-
-    private func syncShowFeeds() {
-        feedSyncTask?.cancel()
-        feedSyncTask = Task {
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            guard !Task.isCancelled else { return }
-            let feeds = PlaybillShowFeedBuilder.buildLightweight()
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                showFeeds = feeds
-                isLoading = false
-            }
-        }
-    }
-
-    private func reloadAuxSections() {
-        auxSections = PlaybillTimelineBuilder.buildContinueAndHistory()
     }
 }
+
 
 struct PlaybillListsSection: View {
     @Bindable var viewModel: PlayerViewModel
@@ -1131,6 +1123,7 @@ private func playbillWatchedEpisodesByShow(
 
 struct PlaybillMyPlaybillProfileSection: View {
     @Bindable var viewModel: PlayerViewModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var shelves: [MyPlaybillShelf] = []
     @State private var mediaKind: MyPlaybillMediaKind = .series
     @State private var sort: MyPlaybillSort = .recent
@@ -1182,15 +1175,10 @@ struct PlaybillMyPlaybillProfileSection: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    KinemaSectionTitle("Your titles", systemImage: "rectangle.stack.fill")
-                    Text("What is active, saved, caught up, and finished—at title level.")
-                        .font(KinemaType.metadata)
-                        .foregroundStyle(KinemaTheme.secondaryText)
-                }
-                Spacer()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                KinemaSectionTitle("Your titles", systemImage: "rectangle.stack.fill")
+                Spacer(minLength: 8)
                 Menu {
                     Picker("Sort", selection: $sort) {
                         ForEach(MyPlaybillSort.allCases) { option in
@@ -1203,6 +1191,12 @@ struct PlaybillMyPlaybillProfileSection: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+            }
+
+            if horizontalSizeClass != .compact {
+                Text("What is active, saved, caught up, and finished—at title level.")
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
             }
 
             Picker("Media", selection: $mediaKind) {
@@ -1403,6 +1397,11 @@ struct PlaybillMyPlaybillProfileSection: View {
             guard watchedTargetIDs.contains(targetID),
                   let episode = db.catalog[targetID],
                   episode.kind == .episode else { continue }
+            // Ghost ~98% resume after finish is not a rewatch.
+            if let latest = full.filter({ $0.targetID == targetID }).max(by: { $0.watchedAt < $1.watchedAt }),
+               latest.watchedAt.addingTimeInterval(120) >= playback.updatedAt || playback.fraction >= 0.90 {
+                continue
+            }
             let showTargetID = episode.parentShowID ?? CatalogEntry.showID(episode.tmdbID)
             guard db.catalog[showTargetID]?.kind == .tvShow else { continue }
             if let existing = activeRewatchByShow[showTargetID],
@@ -2132,105 +2131,239 @@ struct PlaybillSearchSection: View {
     @State private var selectedResult: PlaybillSearchResult?
     @State private var watchedAt = Date()
     @State private var connectivity = PlaybillConnectivity.shared
+    @State private var searchTask: Task<Void, Never>?
+    /// Bumps when Playbill changes so result badges re-read titleState.
+    @State private var libraryRevision = 0
+    @State private var playbillToken: UUID?
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            KinemaCard(title: KinemaCopy.playbillSearch, icon: "magnifyingglass") {
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 12) {
+                    KinemaSectionTitle(KinemaCopy.playbillSearch, systemImage: "magnifyingglass")
+                    Text("Find a film or series and bring it into your Playbill.")
+                        .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
-                    TextField(KinemaCopy.playbillSearchPlaceholder, text: $query)
-                        .textFieldStyle(.plain)
-                        .font(KinemaType.body)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
-                        .focused($focused)
-                        .onSubmit { runSearch() }
-                        .disabled(!connectivity.isOnline)
 
-                    if isSearching {
-                        ProgressView().controlSize(.small)
-                    } else if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(KinemaTheme.secondaryText)
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(KinemaTheme.brass.opacity(0.85))
+                        TextField(KinemaCopy.playbillSearchPlaceholder, text: $query)
+                            .textFieldStyle(.plain)
+                            .font(KinemaType.label)
+                            .foregroundStyle(KinemaTheme.paper)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                            .focused($focused)
+                            .onSubmit { runSearch(immediate: true) }
+                            .disabled(!connectivity.isOnline)
+                            .onChange(of: query) { _, _ in
+                                runSearch(immediate: false)
+                            }
+
+                        if isSearching {
+                            ProgressView().controlSize(.mini)
+                        } else if !query.isEmpty {
+                            Button {
+                                query = ""
+                                results = []
+                                errorMessage = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.7))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
                     }
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 40)
-                .background(KinemaTheme.raisedBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
 
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(KinemaType.metadata)
-                    .foregroundStyle(KinemaTheme.accent)
-            }
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.accent)
+                }
 
-            if !connectivity.isOnline {
-                Label("Connect to search for new titles. Everything already in your Playbill remains available.", systemImage: "wifi.slash")
+                if !connectivity.isOnline {
+                    Label(
+                        "Connect to search for new titles. Everything already in your Playbill remains available.",
+                        systemImage: "wifi.slash"
+                    )
                     .font(KinemaType.metadata)
                     .foregroundStyle(KinemaTheme.secondaryText)
-            }
-
-            if !results.isEmpty {
-                KinemaSectionTitle("Results", systemImage: "sparkles")
-                LazyVStack(spacing: 10) {
-                    ForEach(results) { result in
-                        let state = PlaybillStore.titleState(for: result)
-                        if state.isExisting {
-                            NavigationLink(value: route(for: result)) {
-                                PlaybillSearchRow(result: result, state: state)
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            Button {
-                                selectedResult = result
-                                watchedAt = Date()
-                            } label: {
-                                PlaybillSearchRow(result: result, state: state)
-                            }
-                            .buttonStyle(.plain)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                    }
+                } else if results.isEmpty, !isSearching, query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+                    Text("No titles matched that search.")
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
                         }
+                }
+
+                if !results.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .firstTextBaseline) {
+                            KinemaSectionTitle("Results", systemImage: "sparkles")
+                            Spacer(minLength: 8)
+                            Text("\(results.count)")
+                                .font(KinemaType.metadataStrong)
+                                .foregroundStyle(KinemaTheme.brass)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
+                        }
+
+                        VStack(spacing: 8) {
+                            ForEach(results) { result in
+                                let state = PlaybillStore.titleState(for: result)
+                                Group {
+                                    if state.isExisting {
+                                        NavigationLink(value: route(for: result)) {
+                                            PlaybillSearchRow(result: result, state: state)
+                                        }
+                                        .buttonStyle(PlaybillCardPressStyle())
+                                    } else {
+                                        Button {
+                                            selectedResult = result
+                                            watchedAt = Date()
+                                        } label: {
+                                            PlaybillSearchRow(result: result, state: state)
+                                        }
+                                        .buttonStyle(PlaybillCardPressStyle())
+                                    }
+                                }
+                                .id("\(result.id):\(libraryRevision)")
+                            }
+                        }
+                        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: libraryRevision)
                     }
                 }
             }
+            .padding(.horizontal, 28)
+            .padding(.top, 18)
+            .padding(.bottom, 44)
         }
-        .sheet(item: $selectedResult) { result in
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        #if os(iOS)
+        .scrollDismissesKeyboard(.interactively)
+        .kinemaKeyboardDone(focused: $focused)
+        #endif
+        .sheet(item: $selectedResult, onDismiss: {
+            // Sheet may have tracked / logged — refresh badges even if EventBus was missed.
+            invalidateLibraryState()
+        }) { result in
             NavigationStack {
                 PlaybillAddSheet(result: result, watchedAt: $watchedAt, viewModel: viewModel)
+                    .navigationDestination(for: PlaybillRoute.self) { route in
+                        searchSheetDestination(for: route)
+                    }
             }
             #if os(iOS)
-            .presentationDetents(result.kind == .tvShow ? [.height(360)] : [.medium])
+            .presentationDetents(result.kind == .tvShow ? [.medium, .large] : [.medium, .large])
             .presentationDragIndicator(.visible)
             #endif
             #if os(macOS)
             .frame(minWidth: 400)
             #endif
         }
+        .onAppear {
+            playbillToken = EventBus.shared.subscribe { event in
+                switch event {
+                case .playbillUpdated, .watchProgressUpdated:
+                    Task { @MainActor in invalidateLibraryState() }
+                default:
+                    break
+                }
+            }
+        }
+        .onDisappear {
+            searchTask?.cancel()
+            if let playbillToken { EventBus.shared.unsubscribe(playbillToken) }
+        }
     }
 
-    private func runSearch() {
+    private func invalidateLibraryState() {
+        libraryRevision &+= 1
+    }
+
+    @ViewBuilder
+    private func searchSheetDestination(for route: PlaybillRoute) -> some View {
+        switch route {
+        case let .show(show):
+            PlaybillShowDetailView(show: show, viewModel: viewModel)
+        case let .title(entry, activityID):
+            PlaybillTitleDetailView(
+                item: PlaybillDiaryItem(
+                    activity: activityID.flatMap(PlaybillStore.activity(id:))
+                        ?? WatchActivity(targetID: entry.id, source: .manual),
+                    entry: entry
+                ),
+                viewModel: viewModel
+            )
+        case .list:
+            EmptyView()
+        }
+    }
+
+    private func runSearch(immediate: Bool) {
+        searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard trimmed.count >= 2 else {
+            results = []
+            errorMessage = nil
+            isSearching = false
+            return
+        }
         guard connectivity.isOnline else {
             errorMessage = "Search needs an internet connection."
             return
         }
-        isSearching = true
-        errorMessage = nil
-        Task {
-            defer { isSearching = false }
+        searchTask = Task {
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            await MainActor.run {
+                isSearching = true
+                errorMessage = nil
+            }
             do {
-                results = try await TMDBClient.search(query: trimmed)
+                let found = try await TMDBClient.search(query: trimmed)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    results = found
+                    isSearching = false
+                }
             } catch {
-                errorMessage = error.localizedDescription
-                results = []
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    errorMessage = error.localizedDescription
+                    results = []
+                    isSearching = false
+                }
             }
         }
     }
@@ -2255,43 +2388,59 @@ struct PlaybillSearchRow: View {
     var state: PlaybillTitleState = .new
 
     var body: some View {
-        HStack(spacing: 14) {
-            PlaybillPosterThumb(path: result.posterPath, kind: result.kind)
-                .frame(width: 52, height: 78)
+        HStack(spacing: 12) {
+            PlaybillPosterThumb(
+                path: result.posterPath,
+                kind: result.kind,
+                aspectOverride: PlaybillPosterLayout.posterAspect
+            )
+            .frame(width: 40, height: 60)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(result.kind == .movie ? "Film" : "Series")
+                    .font(KinemaType.microStrong)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+                    .lineLimit(1)
+
                 Text(result.title)
-                    .font(KinemaType.posterTitle)
+                    .font(KinemaType.labelStrong)
                     .foregroundStyle(KinemaTheme.paper)
                     .lineLimit(2)
-                HStack(spacing: 6) {
-                    Text(result.kind == .movie ? "Film" : "Series")
-                    if let year = result.year {
-                        Text("·")
-                        Text(String(year))
-                    }
+                    .multilineTextAlignment(.leading)
+
+                if let year = result.year {
+                    Text(String(year))
+                        .font(KinemaType.micro)
+                        .foregroundStyle(KinemaTheme.secondaryText)
                 }
-                .font(KinemaType.metadata)
-                .foregroundStyle(KinemaTheme.secondaryText)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             stateBadge
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(KinemaTheme.secondaryText.opacity(0.45))
         }
-        .padding(14)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(KinemaTheme.hairline.opacity(0.78), lineWidth: 0.6)
+                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
         }
+        .contentShape(Rectangle())
     }
 
     private var stateBadge: some View {
-        Label(stateLabel, systemImage: stateIcon)
-            .font(KinemaType.microBold)
+        Text(stateLabel)
+            .font(KinemaType.microStrong)
             .foregroundStyle(stateTint)
             .lineLimit(1)
-            .padding(.horizontal, 9)
-            .frame(minWidth: state.isExisting ? 30 : 58, minHeight: 30)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(stateTint.opacity(0.12), in: Capsule())
             .accessibilityLabel(stateLabel)
     }
@@ -2303,18 +2452,9 @@ struct PlaybillSearchRow: View {
         case let .tracked(status):
             return status.label
         case let .watched(count):
-            return count == 1 ? "Watched" : "\(count) watched"
+            return count == 1 ? "Watched" : "\(count)×"
         case .watchLater:
-            return "Watch later"
-        }
-    }
-
-    private var stateIcon: String {
-        switch state {
-        case .new: return "plus.circle.fill"
-        case let .tracked(status): return status.icon
-        case .watched: return "checkmark.circle.fill"
-        case .watchLater: return "bookmark.fill"
+            return "Later"
         }
     }
 
@@ -2322,7 +2462,7 @@ struct PlaybillSearchRow: View {
         switch state {
         case .new: return KinemaTheme.accent
         case let .tracked(status): return status.tint
-        case .watched: return .green
+        case .watched: return KinemaTheme.accent
         case .watchLater: return KinemaTheme.brass
         }
     }
@@ -2345,30 +2485,61 @@ struct PlaybillAddSheet: View {
         ZStack {
             KinemaBackdrop()
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(spacing: 16) {
-                        PlaybillPosterThumb(path: result.posterPath, kind: result.kind)
-                            .frame(width: 88, height: 132)
-                        VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 28) {
+                    HStack(alignment: .top, spacing: 12) {
+                        PlaybillPosterThumb(
+                            path: result.posterPath,
+                            kind: result.kind,
+                            aspectOverride: PlaybillPosterLayout.posterAspect
+                        )
+                        .frame(width: 40, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(result.kind == .movie ? "Film" : "Series")
+                                .font(KinemaType.microStrong)
+                                .foregroundStyle(KinemaTheme.secondaryText)
                             Text(result.title)
-                                .font(KinemaType.title)
+                                .font(KinemaType.labelStrong)
                                 .foregroundStyle(KinemaTheme.paper)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let year = result.year {
+                                Text(String(year))
+                                    .font(KinemaType.micro)
+                                    .foregroundStyle(KinemaTheme.secondaryText)
+                            }
                             if let overview = result.overview, !overview.isEmpty {
                                 Text(overview)
                                     .font(KinemaType.metadata)
                                     .foregroundStyle(KinemaTheme.secondaryText)
-                                    .lineLimit(4)
+                                    .lineLimit(3)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
                     if alreadyInPlaybill {
                         existingStateBlock
                     } else if !isSeries {
-                        DatePicker(KinemaCopy.playbillWatchedDate, selection: $watchedAt, displayedComponents: [.date, .hourAndMinute])
+                        VStack(alignment: .leading, spacing: 12) {
+                            KinemaSectionTitle("Watch date", systemImage: "calendar")
+                            DatePicker(
+                                KinemaCopy.playbillWatchedDate,
+                                selection: $watchedAt,
+                                displayedComponents: [.date, .hourAndMinute]
+                            )
+                            .labelsHidden()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                            }
+                        }
                     } else {
                         Text("Track this series to see the next episode, catch up on what you missed, and follow your progress.")
-                            .font(KinemaType.label)
+                            .font(KinemaType.metadata)
                             .foregroundStyle(KinemaTheme.secondaryText)
                     }
 
@@ -2378,29 +2549,56 @@ struct PlaybillAddSheet: View {
                             .foregroundStyle(KinemaTheme.accent)
                     }
 
-                    Button(action: primaryAction) {
-                        KinemaComposerButtonLabel(
-                            primaryButtonTitle,
-                            systemImage: alreadyInPlaybill ? "arrow.right.circle" : (isSeries ? "tv" : "checkmark.circle"),
-                            showsProgress: isSaving
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(KinemaTheme.accent)
-                    .kinemaComposerButtonStyle()
-                    .disabled(isSaving)
-
-                    if !isSeries && !alreadyInPlaybill {
-                        Button(action: addToWatchlist) {
-                            KinemaComposerButtonLabel(KinemaCopy.playbillAddToWatchlist, systemImage: "bookmark")
+                    VStack(spacing: 8) {
+                        if alreadyInPlaybill {
+                            NavigationLink(value: openRoute) {
+                                primaryActionLabel(systemImage: "arrow.right", title: primaryButtonTitle)
+                            }
+                            .buttonStyle(PlaybillCardPressStyle())
+                        } else {
+                            Button(action: primaryAction) {
+                                primaryActionLabel(
+                                    systemImage: isSeries ? "plus" : "checkmark",
+                                    title: primaryButtonTitle,
+                                    showsProgress: isSaving
+                                )
+                            }
+                            .buttonStyle(PlaybillCardPressStyle())
+                            .disabled(isSaving)
                         }
-                        .buttonStyle(.bordered)
-                        .kinemaComposerButtonStyle()
-                        .disabled(isSaving)
+
+                        if !isSeries && !alreadyInPlaybill {
+                            Button(action: addToWatchlist) {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "bookmark")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(KinemaTheme.brass)
+                                        .frame(width: 36, height: 36)
+                                        .background(KinemaTheme.brass.opacity(0.14), in: Circle())
+                                    Text(KinemaCopy.playbillAddToWatchlist)
+                                        .font(KinemaType.labelStrong)
+                                        .foregroundStyle(KinemaTheme.paper)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PlaybillCardPressStyle())
+                            .disabled(isSaving)
+                        }
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 28)
+                .padding(.top, 18)
+                .padding(.bottom, 44)
             }
+            .scrollContentBackground(.hidden)
         }
         .navigationTitle(KinemaCopy.playbillAddTitle)
         #if os(iOS)
@@ -2414,16 +2612,25 @@ struct PlaybillAddSheet: View {
     }
 
     private var existingStateBlock: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: existingStateIcon)
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(existingStateTint)
+                .frame(width: 36, height: 36)
+                .background(existingStateTint.opacity(0.14), in: Circle())
             Text(existingStateMessage)
-                .font(KinemaType.label)
+                .font(KinemaType.metadata)
                 .foregroundStyle(KinemaTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
-        .padding(12)
-        .background(KinemaTheme.raisedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+        }
     }
 
     private var primaryButtonTitle: String {
@@ -2431,6 +2638,47 @@ struct PlaybillAddSheet: View {
             return isSeries ? "Open series" : "Open title"
         }
         return isSeries ? KinemaCopy.playbillTrackSeries : KinemaCopy.playbillMarkWatched
+    }
+
+    private var openRoute: PlaybillRoute {
+        let entry = savedEntry()
+        return entry.kind == .tvShow ? .show(entry) : .title(entry, nil)
+    }
+
+    private func primaryActionLabel(
+        systemImage: String,
+        title: String,
+        showsProgress: Bool = false
+    ) -> some View {
+        HStack(spacing: 12) {
+            if showsProgress {
+                ProgressView().controlSize(.mini)
+                    .frame(width: 36, height: 36)
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(KinemaTheme.accent)
+                    .frame(width: 36, height: 36)
+                    .background(KinemaTheme.accent.opacity(0.14), in: Circle())
+            }
+            Text(title)
+                .font(KinemaType.labelStrong)
+                .foregroundStyle(KinemaTheme.paper)
+            Spacer(minLength: 0)
+            if alreadyInPlaybill {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.45))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+        }
+        .contentShape(Rectangle())
     }
 
     private var existingStateMessage: String {
@@ -2466,20 +2714,11 @@ struct PlaybillAddSheet: View {
     }
 
     private func primaryAction() {
-        if alreadyInPlaybill {
-            openExisting()
-            return
-        }
         if isSeries {
             trackSeries()
         } else {
             logWatch()
         }
-    }
-
-    private func openExisting() {
-        dismiss()
-        viewModel.showOSD("Already in Playbill")
     }
 
     private func trackSeries() {
@@ -2541,676 +2780,7 @@ struct PlaybillAddSheet: View {
     }
 }
 
-struct PlaybillStatsSection: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var insight = PlaybillInsightSnapshot.empty
-    @State private var selectedRange: PlaybillStatsRange = .thirtyDays
-    @State private var showDataTools = false
-    @State private var playbillToken: UUID?
-
-    private var selectedStats: PlaybillRangeStats {
-        insight.ranges[selectedRange] ?? .empty
-    }
-
-    private var trendPoints: [PlaybillTrendPoint] {
-        selectedStats.trendPoints(for: selectedRange)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 34) {
-            storyOpening
-
-            if selectedStats.watches == 0 {
-                emptyStory
-            } else {
-                viewingRhythm
-                evidence
-                if selectedStats.filmHours + selectedStats.seriesHours > 0 {
-                    formatStory
-                }
-
-                if !selectedStats.topTitles.isEmpty {
-                    signatures
-                }
-
-                if let latestTitle = selectedStats.latestTitle,
-                   let latestWatchedAt = selectedStats.latestWatchedAt {
-                    latestNote(title: latestTitle, watchedAt: latestWatchedAt)
-                }
-            }
-
-            Divider().overlay(KinemaTheme.hairline)
-
-            DisclosureGroup(isExpanded: $showDataTools) {
-                PlaybillDataSection()
-                    .padding(.top, 12)
-            } label: {
-                Label("Data & imports", systemImage: "externaldrive.fill.badge.plus")
-                    .font(KinemaType.labelStrong)
-                    .foregroundStyle(KinemaTheme.secondaryText)
-            }
-            .tint(KinemaTheme.brass)
-        }
-        .onAppear {
-            reload()
-            playbillToken = EventBus.shared.subscribe { event in
-                if case .playbillUpdated = event { reload() }
-            }
-        }
-        .onDisappear {
-            if let playbillToken { EventBus.shared.unsubscribe(playbillToken) }
-        }
-    }
-
-    private var storyOpening: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if horizontalSizeClass == .compact {
-                VStack(alignment: .leading, spacing: 14) {
-                    rangePicker
-                    storyCopy
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center, spacing: 24) {
-                        rangeEyebrow
-                        Spacer(minLength: 24)
-                        rangePicker
-                    }
-                    storyMessage
-                }
-            }
-        }
-    }
-
-    private var storyCopy: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            rangeEyebrow
-            storyMessage
-        }
-    }
-
-    private var rangeEyebrow: some View {
-        Text(selectedRange.contextLabel.uppercased())
-            .font(KinemaType.microBold)
-            .tracking(1.4)
-            .foregroundStyle(KinemaTheme.brass)
-    }
-
-    private var storyMessage: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(storyHeadline)
-                .font(KinemaType.display)
-                .foregroundStyle(KinemaTheme.paper)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if selectedStats.watches > 0 {
-                Text(storyContext)
-                    .font(KinemaType.label)
-                    .foregroundStyle(KinemaTheme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: 760, alignment: .leading)
-    }
-
-    private var rangePicker: some View {
-        Picker("Reel range", selection: $selectedRange) {
-            ForEach(PlaybillStatsRange.allCases) { range in
-                Text(range.title).tag(range)
-            }
-        }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: horizontalSizeClass == .compact ? .infinity : 300)
-    }
-
-    private var storyHeadline: String {
-        guard selectedStats.watches > 0 else { return "Your reel is waiting for its first scene." }
-
-        if selectedRange == .thirtyDays, insight.previous30DaysHours > 0 {
-            let delta = selectedStats.hours - insight.previous30DaysHours
-            let threshold = max(0.5, insight.previous30DaysHours * 0.12)
-            if abs(delta) >= threshold {
-                return "You watched \(PlaybillDurationFormatter.compact(hours: abs(delta))) \(delta > 0 ? "more" : "less") than in the previous 30 days."
-            }
-        }
-
-        let total = selectedStats.filmHours + selectedStats.seriesHours
-        if total <= 0 {
-            return "You completed \(selectedStats.watches) \(selectedStats.watches == 1 ? "watch" : "watches") in this chapter."
-        }
-        let seriesShare = total > 0 ? selectedStats.seriesHours / total : 0
-        if seriesShare >= 0.65 { return "Series shaped most of this chapter of your reel." }
-        if seriesShare <= 0.35 { return "Films took the leading role in this chapter." }
-        return "Films and series shared the screen almost evenly."
-    }
-
-    private var storyContext: String {
-        let dayCopy = selectedStats.activeDays == 1 ? "day" : "days"
-        let watchCopy = selectedStats.watches == 1 ? "watch" : "watches"
-        return "\(PlaybillDurationFormatter.compact(hours: selectedStats.hours)) across \(selectedStats.watches) \(watchCopy), spread over \(selectedStats.activeDays) active \(dayCopy)."
-    }
-
-    private var emptyStory: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: "film")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(KinemaTheme.brass)
-            Text("Completed watches in this period will become a simple visual story here—without turning your viewing into a scorecard.")
-                .font(KinemaType.label)
-                .foregroundStyle(KinemaTheme.secondaryText)
-        }
-        .padding(.vertical, 8)
-    }
-
-    private var viewingRhythm: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            narrativeLabel("The rhythm", detail: rhythmTakeaway)
-            trendChart
-        }
-    }
-
-    private var rhythmTakeaway: String {
-        guard let peak = trendPoints.max(by: { $0.hours < $1.hours }), peak.hours > 0 else {
-            return "Your watching was spread lightly across the period."
-        }
-        return "Your strongest stretch was \(peak.label), with \(PlaybillDurationFormatter.compact(hours: peak.hours)) watched."
-    }
-
-    private var trendChart: some View {
-        let peakHours = trendPoints.map(\.hours).max() ?? 0
-        return GeometryReader { geometry in
-            let spacing: CGFloat = trendPoints.count > 8 ? 5 : 10
-            let availableWidth = max(1, geometry.size.width - spacing * CGFloat(max(0, trendPoints.count - 1)))
-            let barWidth = max(5, availableWidth / CGFloat(max(1, trendPoints.count)))
-
-            HStack(alignment: .bottom, spacing: spacing) {
-                ForEach(trendPoints) { point in
-                    let isPeak = point.hours == peakHours && peakHours > 0
-                    VStack(spacing: 7) {
-                        if isPeak {
-                            Text(PlaybillDurationFormatter.compact(hours: point.hours))
-                                .font(KinemaType.microBold)
-                                .foregroundStyle(KinemaTheme.paper)
-                                .lineLimit(1)
-                        } else {
-                            Spacer(minLength: 12)
-                        }
-
-                        RoundedRectangle(cornerRadius: min(5, barWidth / 2), style: .continuous)
-                            .fill(isPeak ? KinemaTheme.accent : KinemaTheme.secondaryText.opacity(0.24))
-                            .frame(
-                                width: barWidth,
-                                height: max(3, 118 * CGFloat(point.hours / max(0.01, peakHours)))
-                            )
-
-                        Text(point.label)
-                            .font(KinemaType.micro)
-                            .foregroundStyle(isPeak ? KinemaTheme.paper : KinemaTheme.secondaryText)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
-                    .frame(width: barWidth)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        }
-        .frame(height: 168)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(rhythmTakeaway)
-    }
-
-    private var evidence: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Divider().overlay(KinemaTheme.hairline.opacity(0.8))
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 130), spacing: 24, alignment: .leading)],
-                alignment: .leading,
-                spacing: 18
-            ) {
-                evidenceMetric("\(selectedStats.watches)", selectedStats.watches == 1 ? "completed watch" : "completed watches")
-                evidenceMetric("\(selectedStats.activeDays)", selectedStats.activeDays == 1 ? "active day" : "active days")
-                evidenceMetric("\(selectedStats.replays)", selectedStats.replays == 1 ? "rewatch" : "rewatches")
-            }
-        }
-    }
-
-    private var formatStory: some View {
-        let total = max(0.01, selectedStats.filmHours + selectedStats.seriesHours)
-        let seriesShare = selectedStats.seriesHours / total
-        let filmShare = selectedStats.filmHours / total
-        let seriesLeads = seriesShare >= filmShare
-
-        return VStack(alignment: .leading, spacing: 15) {
-            narrativeLabel("What drove it", detail: formatTakeaway(seriesShare: seriesShare))
-
-            GeometryReader { geometry in
-                HStack(spacing: 3) {
-                    if seriesShare > 0 {
-                        Capsule()
-                            .fill(seriesLeads ? KinemaTheme.accent : KinemaTheme.secondaryText.opacity(0.28))
-                            .frame(width: max(3, geometry.size.width * CGFloat(seriesShare) - 1.5))
-                    }
-                    if filmShare > 0 {
-                        Capsule()
-                            .fill(seriesLeads ? KinemaTheme.secondaryText.opacity(0.28) : KinemaTheme.accent)
-                            .frame(width: max(3, geometry.size.width * CGFloat(filmShare) - 1.5))
-                    }
-                }
-            }
-            .frame(height: 11)
-
-            HStack(spacing: 22) {
-                formatLegend("Series", hours: selectedStats.seriesHours, share: seriesShare, emphasized: seriesLeads)
-                formatLegend("Films", hours: selectedStats.filmHours, share: filmShare, emphasized: !seriesLeads)
-            }
-        }
-    }
-
-    private func formatTakeaway(seriesShare: Double) -> String {
-        let percentage = Int((max(seriesShare, 1 - seriesShare) * 100).rounded())
-        if seriesShare >= 0.55 { return "Series accounted for \(percentage)% of your watching time."
-        }
-        if seriesShare <= 0.45 { return "Films accounted for \(percentage)% of your watching time."
-        }
-        return "Neither format dominated your watching time."
-    }
-
-    private var signatures: some View {
-        let values = Array(selectedStats.topTitles.prefix(5))
-        let maximum = max(0.01, values.map(\.hours).max() ?? 0)
-        return VStack(alignment: .leading, spacing: 15) {
-            narrativeLabel("The names in the credits", detail: signatureTakeaway(values: values))
-
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(Array(values.enumerated()), id: \.element.id) { index, value in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(value.label)
-                                .font(KinemaType.metadataStrong)
-                                .foregroundStyle(KinemaTheme.paper)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(PlaybillDurationFormatter.compact(hours: value.hours))
-                                .font(KinemaType.micro)
-                                .foregroundStyle(KinemaTheme.secondaryText)
-                                .monospacedDigit()
-                        }
-                        GeometryReader { geometry in
-                            Capsule()
-                                .fill(index == 0 ? KinemaTheme.accent : KinemaTheme.secondaryText.opacity(0.24))
-                                .frame(width: max(4, geometry.size.width * CGFloat(value.hours / maximum)))
-                        }
-                        .frame(height: 5)
-                    }
-                }
-            }
-
-            if !selectedStats.topGenres.isEmpty {
-                Text("Your reel leaned toward \(selectedStats.topGenres.prefix(3).map(\.label).joined(separator: ", ")).")
-                    .font(KinemaType.metadata)
-                    .foregroundStyle(KinemaTheme.secondaryText)
-            }
-        }
-    }
-
-    private func signatureTakeaway(values: [PlaybillRankedHours]) -> String {
-        guard let leader = values.first else { return "No title led this period."
-        }
-        return "\(leader.label) held your attention longest."
-    }
-
-    private func latestNote(title: String, watchedAt: Date) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("Latest")
-                .font(KinemaType.microBold)
-                .foregroundStyle(KinemaTheme.brass)
-            Text(title)
-                .font(KinemaType.metadataStrong)
-                .foregroundStyle(KinemaTheme.paper)
-                .lineLimit(1)
-            Text("· \(watchedAt.formatted(date: .abbreviated, time: .omitted))")
-                .font(KinemaType.metadata)
-                .foregroundStyle(KinemaTheme.secondaryText)
-        }
-    }
-
-    private func narrativeLabel(_ eyebrow: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(eyebrow.uppercased())
-                .font(KinemaType.microBold)
-                .tracking(1.2)
-                .foregroundStyle(KinemaTheme.brass)
-            Text(detail)
-                .font(KinemaType.title)
-                .foregroundStyle(KinemaTheme.paper)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func evidenceMetric(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(value)
-                .font(KinemaType.title)
-                .foregroundStyle(KinemaTheme.paper)
-                .monospacedDigit()
-            Text(label)
-                .font(KinemaType.metadata)
-                .foregroundStyle(KinemaTheme.secondaryText)
-        }
-    }
-
-    private func formatLegend(_ label: String, hours: Double, share: Double, emphasized: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(label) · \(Int((share * 100).rounded()))%")
-                .font(KinemaType.metadataStrong)
-                .foregroundStyle(emphasized ? KinemaTheme.paper : KinemaTheme.secondaryText)
-            Text(PlaybillDurationFormatter.compact(hours: hours))
-                .font(KinemaType.micro)
-                .foregroundStyle(KinemaTheme.secondaryText)
-        }
-    }
-
-    private func reload() {
-        insight = PlaybillInsightSnapshot.build()
-    }
-}
-
-private enum PlaybillStatsRange: String, CaseIterable, Identifiable {
-    case thirtyDays
-    case year
-    case allTime
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .thirtyDays: return "30 days"
-        case .year: return "Year"
-        case .allTime: return "All time"
-        }
-    }
-
-    var contextLabel: String {
-        switch self {
-        case .thirtyDays: return "Last 30 days"
-        case .year: return "This year"
-        case .allTime: return "All time"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .thirtyDays: return "calendar.badge.clock"
-        case .year: return "calendar.circle"
-        case .allTime: return "infinity"
-        }
-    }
-
-    func startDate(now: Date, calendar: Calendar) -> Date? {
-        switch self {
-        case .thirtyDays:
-            return calendar.date(byAdding: .day, value: -29, to: calendar.startOfDay(for: now))
-        case .year:
-            return calendar.date(from: calendar.dateComponents([.year], from: now))
-        case .allTime:
-            return nil
-        }
-    }
-}
-
-private struct PlaybillRankedHours: Identifiable {
-    let label: String
-    let hours: Double
-    var id: String { label }
-}
-
-private struct PlaybillTrendPoint: Identifiable {
-    let date: Date
-    let label: String
-    let hours: Double
-    var id: Date { date }
-}
-
-private struct PlaybillRangeStats {
-    var watches: Int
-    var replays: Int
-    var hours: Double
-    var activeDays: Int
-    var latestTitle: String?
-    var latestWatchedAt: Date?
-    var filmHours: Double
-    var seriesHours: Double
-    var dayHours: [Date: Double]
-    var topTitles: [PlaybillRankedHours]
-    var topGenres: [PlaybillRankedHours]
-
-    static let empty = PlaybillRangeStats(
-        watches: 0, replays: 0, hours: 0, activeDays: 0,
-        latestTitle: nil, latestWatchedAt: nil,
-        filmHours: 0, seriesHours: 0, dayHours: [:], topTitles: [], topGenres: []
-    )
-
-    func trendPoints(for range: PlaybillStatsRange, now: Date = Date(), calendar: Calendar = .current) -> [PlaybillTrendPoint] {
-        switch range {
-        case .thirtyDays:
-            let today = calendar.startOfDay(for: now)
-            let periodStart = calendar.date(byAdding: .day, value: -29, to: today) ?? today
-            return (0..<6).compactMap { bucket in
-                guard let start = calendar.date(byAdding: .day, value: bucket * 5, to: periodStart) else { return nil }
-                let bucketDays = (0..<5).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
-                let value = bucketDays.reduce(0) { $0 + (dayHours[calendar.startOfDay(for: $1)] ?? 0) }
-                return PlaybillTrendPoint(
-                    date: start,
-                    label: start.formatted(.dateTime.month(.abbreviated).day()),
-                    hours: value
-                )
-            }
-
-        case .year:
-            let components = calendar.dateComponents([.year], from: now)
-            let yearStart = calendar.date(from: components) ?? now
-            let monthCount = max(1, (calendar.dateComponents([.month], from: yearStart, to: now).month ?? 0) + 1)
-            return (0..<monthCount).compactMap { offset in
-                guard let start = calendar.date(byAdding: .month, value: offset, to: yearStart),
-                      let end = calendar.date(byAdding: .month, value: 1, to: start) else { return nil }
-                return PlaybillTrendPoint(
-                    date: start,
-                    label: start.formatted(.dateTime.month(.abbreviated)),
-                    hours: hours(from: start, to: end)
-                )
-            }
-
-        case .allTime:
-            guard let firstDay = dayHours.keys.min(), let lastDay = dayHours.keys.max() else { return [] }
-            let firstMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: firstDay)) ?? firstDay
-            let lastMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: lastDay)) ?? lastDay
-            let monthSpan = (calendar.dateComponents([.month], from: firstMonth, to: lastMonth).month ?? 0) + 1
-
-            if monthSpan <= 12 {
-                return (0..<monthSpan).compactMap { offset in
-                    guard let start = calendar.date(byAdding: .month, value: offset, to: firstMonth),
-                          let end = calendar.date(byAdding: .month, value: 1, to: start) else { return nil }
-                    return PlaybillTrendPoint(
-                        date: start,
-                        label: start.formatted(.dateTime.month(.abbreviated)),
-                        hours: hours(from: start, to: end)
-                    )
-                }
-            }
-
-            let firstYear = calendar.component(.year, from: firstDay)
-            let lastYear = calendar.component(.year, from: lastDay)
-            return (firstYear...lastYear).compactMap { year in
-                guard let start = calendar.date(from: DateComponents(year: year)),
-                      let end = calendar.date(byAdding: .year, value: 1, to: start) else { return nil }
-                return PlaybillTrendPoint(date: start, label: String(year), hours: hours(from: start, to: end))
-            }
-        }
-    }
-
-    private func hours(from start: Date, to end: Date) -> Double {
-        dayHours.reduce(0) { partial, item in
-            partial + ((item.key >= start && item.key < end) ? item.value : 0)
-        }
-    }
-}
-
-private enum PlaybillDurationFormatter {
-    private static let hoursPerDay = 24.0
-    private static let hoursPerMonth = 24.0 * 30.4375
-    private static let hoursPerYear = 24.0 * 365.25
-
-    static func compact(hours: Double) -> String {
-        guard hours.isFinite, hours > 0 else { return "0m" }
-
-        if hours < 1 {
-            return "\(max(1, Int((hours * 60).rounded())))m"
-        }
-        if hours < hoursPerDay {
-            return "\(hours.formatted(.number.precision(.fractionLength(hours >= 10 ? 0 : 1))))h"
-        }
-
-        return compound(hours: hours)
-    }
-
-    private static func compound(hours: Double) -> String {
-        var remaining = Int((hours * 60).rounded())
-        let units: [(label: String, minutes: Int)] = [
-            ("y", Int(hoursPerYear * 60)),
-            ("mo", Int(hoursPerMonth * 60)),
-            ("d", Int(hoursPerDay * 60)),
-            ("h", 60)
-        ]
-        var parts: [String] = []
-
-        for unit in units {
-            let value = remaining / unit.minutes
-            guard value > 0 else { continue }
-            parts.append("\(value)\(unit.label)")
-            remaining -= value * unit.minutes
-            if parts.count == 2 { break }
-        }
-
-        return parts.isEmpty ? "\(max(1, remaining))m" : parts.joined(separator: " ")
-    }
-}
-
-private struct PlaybillInsightSnapshot {
-    var previous30DaysHours: Double
-    var ranges: [PlaybillStatsRange: PlaybillRangeStats]
-
-    static let empty = PlaybillInsightSnapshot(previous30DaysHours: 0, ranges: [:])
-
-    @MainActor
-    static func build(now: Date = Date()) -> PlaybillInsightSnapshot {
-        let db = PlaybillStore.rawDatabase()
-        let activities = db.activities.filter { $0.completion == .full }
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: now)
-        let last30Start = calendar.date(byAdding: .day, value: -29, to: today) ?? today
-        let previous30Start = calendar.date(byAdding: .day, value: -30, to: last30Start) ?? last30Start
-        var previous30DaysHours = 0.0
-        var rangeBuckets = Dictionary(
-            uniqueKeysWithValues: PlaybillStatsRange.allCases.map { ($0, PlaybillRangeAccumulator()) }
-        )
-
-        for activity in activities {
-            guard let entry = db.catalog[activity.targetID] else { continue }
-            let owner = entry.parentShowID.flatMap { db.catalog[$0] } ?? entry
-            let minutes: Double
-            if let seconds = activity.watchedSeconds, seconds > 0 {
-                minutes = seconds / 60
-            } else {
-                minutes = Double(entry.runtimeMinutes ?? owner.runtimeMinutes ?? 0)
-            }
-            let hours = minutes / 60
-
-            if activity.watchedAt >= previous30Start && activity.watchedAt < last30Start {
-                previous30DaysHours += hours
-            }
-
-            for range in PlaybillStatsRange.allCases {
-                if let start = range.startDate(now: now, calendar: calendar), activity.watchedAt < start {
-                    continue
-                }
-                rangeBuckets[range, default: PlaybillRangeAccumulator()].add(
-                    activity: activity,
-                    owner: owner,
-                    hours: hours,
-                    calendar: calendar
-                )
-            }
-        }
-
-        return PlaybillInsightSnapshot(
-            previous30DaysHours: previous30DaysHours,
-            ranges: rangeBuckets.mapValues { $0.stats() }
-        )
-    }
-}
-
-private struct PlaybillRangeAccumulator {
-    var watches = 0
-    var hours = 0.0
-    var filmHours = 0.0
-    var seriesHours = 0.0
-    var days: Set<Date> = []
-    var dayHours: [Date: Double] = [:]
-    var targetCounts: [String: Int] = [:]
-    var titleHours: [String: Double] = [:]
-    var genreHours: [String: Double] = [:]
-    var latestTitle: String?
-    var latestWatchedAt: Date?
-
-    mutating func add(
-        activity: WatchActivity,
-        owner: CatalogEntry,
-        hours: Double,
-        calendar: Calendar
-    ) {
-        watches += 1
-        self.hours += hours
-        let day = calendar.startOfDay(for: activity.watchedAt)
-        days.insert(day)
-        dayHours[day, default: 0] += hours
-        targetCounts[activity.targetID, default: 0] += 1
-        titleHours[owner.title, default: 0] += hours
-        for genre in owner.genres {
-            genreHours[genre, default: 0] += hours
-        }
-        if owner.kind == .movie {
-            filmHours += hours
-        } else {
-            seriesHours += hours
-        }
-        if latestWatchedAt == nil || activity.watchedAt > latestWatchedAt! {
-            latestTitle = owner.title
-            latestWatchedAt = activity.watchedAt
-        }
-    }
-
-    func stats() -> PlaybillRangeStats {
-        PlaybillRangeStats(
-            watches: watches,
-            replays: targetCounts.values.filter { $0 > 1 }.reduce(0) { $0 + ($1 - 1) },
-            hours: hours,
-            activeDays: days.count,
-            latestTitle: latestTitle,
-            latestWatchedAt: latestWatchedAt,
-            filmHours: filmHours,
-            seriesHours: seriesHours,
-            dayHours: dayHours,
-            topTitles: titleHours
-                .filter { $0.value > 0 }
-                .sorted { lhs, rhs in lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value }
-                .map { PlaybillRankedHours(label: $0.key, hours: $0.value) },
-            topGenres: genreHours
-                .filter { $0.value > 0 }
-                .sorted { lhs, rhs in lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value }
-                .map { PlaybillRankedHours(label: $0.key, hours: $0.value) }
-        )
-    }
-}
+// PlaybillStatsSection / My Reel lives in PlaybillReelView.swift
 
 struct PlaybillDataSection: View {
     @State private var statusMessage: String?

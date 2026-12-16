@@ -10,6 +10,8 @@ import KinemaSharing
 @main
 struct KinemaApp: App {
     @State private var viewModel = PlayerViewModel()
+    @State private var airAlertBusToken: UUID?
+    @State private var airAlertRefreshTask: Task<Void, Never>?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.scenePhase) private var scenePhase
 
@@ -31,14 +33,26 @@ struct KinemaApp: App {
                         _ = PlaybillStore.demoteIncompleteCompletedShows(notify: false)
                         LibraryRootStore.shared.prepareLibraryServices()
                         syncWiFiSharing()
+                        if BacklotAuthStore.isSignedIn {
+                            BacklotPlaybillSync.syncInBackground()
+                        }
+                        await PlaybillAirAlertScheduler.refresh()
                     }
                     Task { await PluginRegistry.shared.activateAll(for: viewModel.session) }
+                    if airAlertBusToken == nil {
+                        airAlertBusToken = EventBus.shared.subscribe { event in
+                            if case .playbillUpdated = event {
+                                scheduleAirAlertRefresh()
+                            }
+                        }
+                    }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         Task { @MainActor in
                             LibraryRootStore.shared.handleAppBecameActive()
                             WiFiSharingServer.shared.refreshAddress()
+                            await PlaybillAirAlertScheduler.refresh()
                         }
                     }
                 }
@@ -87,6 +101,14 @@ struct KinemaApp: App {
     }
 
     private func handleDeepLink(_ link: KinemaDeepLink) {
+        if link.action == .playbill {
+            if link.playbillSection == "air" {
+                EventBus.shared.emit(.openPlaybillAir)
+            } else {
+                viewModel.librarySection = .playbill
+            }
+            return
+        }
         guard let mediaURL = link.mediaURL else { return }
         if link.newWindow {
             let session = PlayerSessionPool.createSession()
@@ -111,6 +133,15 @@ struct KinemaApp: App {
             )
         } else {
             WiFiSharingServer.shared.stop()
+        }
+    }
+
+    private func scheduleAirAlertRefresh() {
+        airAlertRefreshTask?.cancel()
+        airAlertRefreshTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            await PlaybillAirAlertScheduler.refresh()
         }
     }
 

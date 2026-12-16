@@ -143,6 +143,41 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
     public static func episodeID(showTmdbID: Int, season: Int, episode: Int) -> String {
         "tmdb:tv:\(showTmdbID):s\(season)e\(episode)"
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, tmdbID, parentShowID, title, subtitle, year, overview
+        case posterPath, backdropPath, genres, runtimeMinutes, seasonNumber, episodeNumber
+        case episodeAirDate, cachedAt, seriesStatus, seriesInProduction, nextEpisodeAirDate
+        case totalEpisodeCount, lastAiredSeasonNumber, lastAiredEpisodeNumber, lastEpisodeAirDate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(PlaybillMediaKind.self, forKey: .kind)
+        tmdbID = try c.decode(Int.self, forKey: .tmdbID)
+        parentShowID = try c.decodeIfPresent(String.self, forKey: .parentShowID)
+        title = try c.decode(String.self, forKey: .title)
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        posterPath = try c.decodeIfPresent(String.self, forKey: .posterPath)
+        backdropPath = try c.decodeIfPresent(String.self, forKey: .backdropPath)
+        // Programme used to omit genres on nextEpisode; default so decode never fails.
+        genres = try c.decodeIfPresent([String].self, forKey: .genres) ?? []
+        runtimeMinutes = try c.decodeIfPresent(Int.self, forKey: .runtimeMinutes)
+        seasonNumber = try c.decodeIfPresent(Int.self, forKey: .seasonNumber)
+        episodeNumber = try c.decodeIfPresent(Int.self, forKey: .episodeNumber)
+        episodeAirDate = try c.decodeIfPresent(Date.self, forKey: .episodeAirDate)
+        cachedAt = try c.decodeIfPresent(Date.self, forKey: .cachedAt) ?? Date()
+        seriesStatus = try c.decodeIfPresent(String.self, forKey: .seriesStatus)
+        seriesInProduction = try c.decodeIfPresent(Bool.self, forKey: .seriesInProduction)
+        nextEpisodeAirDate = try c.decodeIfPresent(Date.self, forKey: .nextEpisodeAirDate)
+        totalEpisodeCount = try c.decodeIfPresent(Int.self, forKey: .totalEpisodeCount)
+        lastAiredSeasonNumber = try c.decodeIfPresent(Int.self, forKey: .lastAiredSeasonNumber)
+        lastAiredEpisodeNumber = try c.decodeIfPresent(Int.self, forKey: .lastAiredEpisodeNumber)
+        lastEpisodeAirDate = try c.decodeIfPresent(Date.self, forKey: .lastEpisodeAirDate)
+    }
 }
 
 public struct WatchActivity: Codable, Identifiable, Sendable, Equatable {
@@ -153,6 +188,8 @@ public struct WatchActivity: Codable, Identifiable, Sendable, Equatable {
     public var completion: WatchCompletion
     public var watchedSeconds: TimeInterval?
     public var createdAt: Date
+    /// Present on remote sync payloads for soft-deleted rows. Never kept in local diary.
+    public var deletedAt: Date? = nil
 
     public init(
         id: UUID = UUID(),
@@ -161,7 +198,8 @@ public struct WatchActivity: Codable, Identifiable, Sendable, Equatable {
         source: WatchSource,
         completion: WatchCompletion = .full,
         watchedSeconds: TimeInterval? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        deletedAt: Date? = nil
     ) {
         self.id = id
         self.targetID = targetID
@@ -170,6 +208,7 @@ public struct WatchActivity: Codable, Identifiable, Sendable, Equatable {
         self.completion = completion
         self.watchedSeconds = watchedSeconds
         self.createdAt = createdAt
+        self.deletedAt = deletedAt
     }
 }
 
@@ -665,6 +704,140 @@ public struct PlaybillListEntry: Identifiable, Sendable {
     public init(item: PlaybillListItem, entry: CatalogEntry) {
         self.item = item
         self.entry = entry
+    }
+}
+
+// MARK: - Upcoming air schedule (C1)
+
+public struct PlaybillScheduleItem: Identifiable, Sendable, Equatable, Codable {
+    public let id: String
+    public let show: CatalogEntry
+    public let episode: CatalogEntry
+    public let airDate: Date
+    public let trackedStatus: TrackedShowStatus
+    public let isNextUnwatched: Bool
+
+    public init(
+        id: String,
+        show: CatalogEntry,
+        episode: CatalogEntry,
+        airDate: Date,
+        trackedStatus: TrackedShowStatus,
+        isNextUnwatched: Bool
+    ) {
+        self.id = id
+        self.show = show
+        self.episode = episode
+        self.airDate = airDate
+        self.trackedStatus = trackedStatus
+        self.isNextUnwatched = isNextUnwatched
+    }
+
+    public var episodeCode: String? {
+        guard let season = episode.seasonNumber, let number = episode.episodeNumber else { return nil }
+        return String(format: "S%02dE%02d", season, number)
+    }
+}
+
+public struct PlaybillScheduleDay: Identifiable, Sendable, Equatable, Codable {
+    public var id: Date { date }
+    public let date: Date
+    public let title: String
+    public let items: [PlaybillScheduleItem]
+
+    public init(date: Date, title: String, items: [PlaybillScheduleItem]) {
+        self.date = date
+        self.title = title
+        self.items = items
+    }
+}
+
+public struct PlaybillSchedulePayload: Sendable, Equatable, Codable {
+    public let serverTime: Date?
+    public let horizonDays: Int
+    public let days: [PlaybillScheduleDay]
+
+    public init(serverTime: Date? = nil, horizonDays: Int, days: [PlaybillScheduleDay]) {
+        self.serverTime = serverTime
+        self.horizonDays = horizonDays
+        self.days = days
+    }
+}
+
+
+// MARK: - Programme / Up Next (server-ordered)
+
+public struct PlaybillProgrammeItem: Identifiable, Sendable, Equatable, Codable {
+    public let id: String
+    public let show: CatalogEntry
+    public let nextEpisode: CatalogEntry
+    public let missedCount: Int
+    public let watchedEpisodeCount: Int?
+    public let lastWatchedAt: Date?
+    public let trackedStatus: TrackedShowStatus?
+    public let hasEpisodeMetadata: Bool
+
+    public init(
+        id: String,
+        show: CatalogEntry,
+        nextEpisode: CatalogEntry,
+        missedCount: Int,
+        watchedEpisodeCount: Int? = nil,
+        lastWatchedAt: Date? = nil,
+        trackedStatus: TrackedShowStatus? = nil,
+        hasEpisodeMetadata: Bool = true
+    ) {
+        self.id = id
+        self.show = show
+        self.nextEpisode = nextEpisode
+        self.missedCount = missedCount
+        self.watchedEpisodeCount = watchedEpisodeCount
+        self.lastWatchedAt = lastWatchedAt
+        self.trackedStatus = trackedStatus
+        self.hasEpisodeMetadata = hasEpisodeMetadata
+    }
+
+    public var asShowFeed: PlaybillShowFeed {
+        let recent: [PlaybillFeedEpisode]
+        if let lastWatchedAt {
+            recent = [PlaybillFeedEpisode(entry: nextEpisode, watchedAt: lastWatchedAt)]
+        } else {
+            recent = []
+        }
+        return PlaybillShowFeed(
+            id: id,
+            show: show,
+            recentWatched: recent,
+            nextEpisode: nextEpisode,
+            missedCount: missedCount,
+            hasEpisodeMetadata: hasEpisodeMetadata
+        )
+    }
+}
+
+public struct PlaybillProgrammeSection: Identifiable, Sendable, Equatable, Codable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let items: [PlaybillProgrammeItem]
+
+    public init(id: String, title: String, subtitle: String? = nil, items: [PlaybillProgrammeItem]) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.items = items
+    }
+}
+
+public struct PlaybillProgrammePayload: Sendable, Equatable, Codable {
+    public let serverTime: Date?
+    public let continuingDays: Int
+    public let sections: [PlaybillProgrammeSection]
+
+    public init(serverTime: Date? = nil, continuingDays: Int, sections: [PlaybillProgrammeSection]) {
+        self.serverTime = serverTime
+        self.continuingDays = continuingDays
+        self.sections = sections
     }
 }
 

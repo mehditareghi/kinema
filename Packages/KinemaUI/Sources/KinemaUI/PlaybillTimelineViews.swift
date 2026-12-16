@@ -8,212 +8,155 @@ import UIKit
 
 // MARK: - The programme
 
-/// A single, continuous watching timeline. Past entries live above the playhead;
-/// upcoming episodes live below it, so opening Playbill always answers “what next?”
-/// while a natural upward scroll reveals where the viewer has been.
+/// Renders Backlot-ordered Up Next sections. No client-side re-sort.
 struct PlaybillProgrammeTimeline: View {
-    static let nowAnchor = "playbill-programme-now"
-
-    let feeds: [PlaybillShowFeed]
-    let history: [PlaybillTimelineRow]
+    let sections: [PlaybillProgrammeSection]
     @Bindable var viewModel: PlayerViewModel
 
-    private var watched: [PlaybillTimelineRow] {
-        history.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
-    }
+    private var isAllEmpty: Bool { sections.allSatisfy(\.items.isEmpty) }
 
-    private var upcoming: [PlaybillShowFeed] {
-        feeds.enumerated()
-            .filter { $0.element.nextEpisode != nil }
-            .sorted { lhs, rhs in
-                let leftDate = lhs.element.recentWatched.map(\.watchedAt).max()
-                let rightDate = rhs.element.recentWatched.map(\.watchedAt).max()
-                switch (leftDate, rightDate) {
-                case let (left?, right?) where left != right:
-                    return left > right
-                case (_?, nil):
-                    return true
-                case (nil, _?):
-                    return false
-                default:
-                    return lhs.offset < rhs.offset
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            if isAllEmpty {
+                emptyState
+            } else {
+                ForEach(sections) { section in
+                    bucket(section)
                 }
             }
-            .map(\.element)
+        }
+        .animation(.spring(response: 0.42, dampingFraction: 0.84), value: sections.map(\.id))
+        .animation(.spring(response: 0.42, dampingFraction: 0.84), value: sections.flatMap(\.items).map(\.id))
     }
 
-    private var hasUnavailableProgramme: Bool {
-        feeds.contains { !$0.hasEpisodeMetadata }
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            KinemaSectionTitle("Up next", systemImage: "play.square.stack")
+            Label(
+                "You’re caught up on aired episodes.",
+                systemImage: "checkmark.circle"
+            )
+            .font(KinemaType.label)
+            .foregroundStyle(KinemaTheme.secondaryText)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+            }
+        }
+    }
+
+    private func bucket(_ section: PlaybillProgrammeSection) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline) {
+                    KinemaSectionTitle(section.title, systemImage: icon(for: section.id))
+                    Spacer(minLength: 8)
+                    Text("\(section.items.count)")
+                        .font(KinemaType.metadataStrong)
+                        .foregroundStyle(KinemaTheme.brass)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
+                        .contentTransition(.numericText())
+                }
+                if let subtitle = section.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                }
+            }
+
+            VStack(spacing: 8) {
+                ForEach(section.items) { item in
+                    PlaybillUpNextShowCard(
+                        feed: item.asShowFeed,
+                        episode: item.nextEpisode,
+                        viewModel: viewModel,
+                        onMarked: {}
+                    )
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .bottom)).combined(with: .scale(scale: 0.98)),
+                            removal: .opacity.combined(with: .move(edge: .trailing)).combined(with: .scale(scale: 0.96))
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private func icon(for sectionID: String) -> String {
+        switch sectionID {
+        case "upNext": return "play.square.stack"
+        case "catchUp": return "arrow.uturn.backward"
+        case "readyToStart": return "sparkles"
+        default: return "play.square.stack"
+        }
+    }
+}
+
+struct PlaybillUpNextShowCard: View {
+    let feed: PlaybillShowFeed
+    let episode: CatalogEntry
+    @Bindable var viewModel: PlayerViewModel
+    var onMarked: () -> Void
+
+    @State private var isStamping = false
+
+    /// Prefer the episode still only — never flip between poster/backdrop aspect.
+    private var stillPath: String? {
+        episode.posterPath ?? episode.backdropPath ?? feed.show.backdropPath ?? feed.show.posterPath
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(spacing: 0) {
-                LazyVStack(spacing: 0) {
-                    ForEach(watched) { item in
-                        watchedRow(item)
-                    }
-
-                    programmeHeader
-                        .id(Self.nowAnchor)
-
-                    playhead
-
-                    ForEach(upcoming) { feed in
-                        if let episode = feed.nextEpisode {
-                            upcomingRow(feed: feed, episode: episode)
-                        }
-                    }
-
-                    if upcoming.isEmpty {
-                        Label(
-                            hasUnavailableProgramme ? "Up Next is unavailable until saved episode data can refresh." : "You’re all caught up.",
-                            systemImage: hasUnavailableProgramme ? "wifi.slash" : "checkmark.circle"
-                        )
-                        .font(KinemaType.label)
-                        .foregroundStyle(KinemaTheme.secondaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 58)
-                        .padding(.vertical, 22)
-                    }
-                }
-            }
-            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(KinemaTheme.hairline.opacity(0.72), lineWidth: 0.6)
-            }
-            .background(alignment: .leading) {
-                Rectangle()
-                    .fill(KinemaTheme.hairline.opacity(0.72))
-                    .frame(width: 1)
-                    .padding(.leading, 29)
-                    .padding(.vertical, 34)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    private var programmeHeader: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline) {
-                KinemaSectionTitle("Up Next", systemImage: "play.square.stack")
-                Spacer()
-                Text("\(upcoming.count) up next")
-                    .font(KinemaType.metadataStrong)
-                    .foregroundStyle(KinemaTheme.brass)
-            }
-            Text("Scroll up for what you watched. Your next episodes are waiting below the playhead.")
-                .font(KinemaType.metadata)
-                .foregroundStyle(KinemaTheme.secondaryText)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
-        .padding(.bottom, 8)
-    }
-
-    private func watchedRow(_ item: PlaybillTimelineRow) -> some View {
-        NavigationLink(value: PlaybillRoute.title(item.entry, item.activityID)) {
-            HStack(spacing: 14) {
-                timelineDot(systemName: "checkmark", active: false)
-                PlaybillPosterThumb(
-                    path: item.entry.posterPath,
-                    kind: item.entry.kind,
-                    aspectOverride: item.entry.kind == .episode ? 16 / 9 : PlaybillPosterLayout.posterAspect
-                )
-                    .frame(width: item.entry.kind == .episode ? 72 : 34, height: item.entry.kind == .episode ? 44 : 51)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .saturation(0.55)
-                    .opacity(0.62)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.showEntry?.title ?? item.entry.title)
-                        .font(KinemaType.labelStrong)
-                        .foregroundStyle(KinemaTheme.paper.opacity(0.66))
-                        .lineLimit(1)
-                    Text(item.subtitle)
-                        .font(KinemaType.metadata)
-                        .foregroundStyle(KinemaTheme.secondaryText.opacity(0.72))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if let date = item.date {
-                    Text(date, style: .date)
-                        .font(KinemaType.micro)
-                        .foregroundStyle(KinemaTheme.secondaryText.opacity(0.6))
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.5))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var playhead: some View {
         HStack(spacing: 12) {
-            Circle()
-                .fill(KinemaTheme.brass)
-                .frame(width: 13, height: 13)
-                .overlay(Circle().stroke(KinemaTheme.brass.opacity(0.25), lineWidth: 7))
-                .frame(width: 26)
-            Text("UP NEXT")
-                .font(KinemaType.eyebrow)
-                .tracking(2)
-                .foregroundStyle(KinemaTheme.brass)
-            Rectangle().fill(KinemaTheme.brass.opacity(0.38)).frame(height: 1)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 15)
-        .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(KinemaTheme.brass.opacity(0.075))
-                .padding(.horizontal, 10)
-        }
-    }
-
-    private func upcomingRow(feed: PlaybillShowFeed, episode: CatalogEntry) -> some View {
-        let availability = PlaybillShowProgress.episodeAvailability(for: episode, in: feed.show.id)
-        let canMark = availability.canMarkWatched
-        return HStack(spacing: 14) {
-            timelineDot(systemName: canMark ? "play.fill" : "calendar", active: true)
-
             NavigationLink(value: PlaybillRoute.show(feed.show)) {
-                HStack(spacing: 14) {
-                    PlaybillPosterThumb(path: episode.posterPath ?? feed.show.backdropPath, kind: .episode)
-                        .frame(width: 72, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                HStack(spacing: 12) {
+                    PlaybillPosterThumb(
+                        path: stillPath,
+                        kind: .episode,
+                        aspectOverride: 16 / 9
+                    )
+                    .frame(width: 84, height: 47)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .id(episode.id + "|" + (stillPath ?? ""))
+
                     VStack(alignment: .leading, spacing: 3) {
                         Text(feed.show.title)
-                            .font(KinemaType.posterTitle)
-                            .foregroundStyle(KinemaTheme.paper)
-                            .lineLimit(1)
-                        Text(episodeLabel(episode))
-                            .font(KinemaType.metadata)
+                            .font(KinemaType.microStrong)
                             .foregroundStyle(KinemaTheme.secondaryText)
                             .lineLimit(1)
-                        if feed.missedCount > 1 {
-                            Text("\(feed.missedCount) episodes waiting")
-                                .font(KinemaType.microStrong)
-                                .foregroundStyle(KinemaTheme.brass)
-                        } else if case .upcoming(let date) = availability {
-                            Text("Airs \(date.formatted(date: .abbreviated, time: .omitted))")
-                                .font(KinemaType.microStrong)
-                                .foregroundStyle(KinemaTheme.brass)
-                        } else if availability == .unscheduled {
-                            Text("Announced · air date TBA")
-                                .font(KinemaType.microStrong)
-                                .foregroundStyle(KinemaTheme.secondaryText)
+
+                        Text(episodeCode)
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                            .lineLimit(1)
+
+                        HStack(spacing: 6) {
+                            if let name = episode.subtitle, !name.isEmpty, name != episodeCode {
+                                Text(name)
+                                    .font(KinemaType.micro)
+                                    .foregroundStyle(KinemaTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            if feed.missedCount > 1 {
+                                Text("+\(feed.missedCount - 1)")
+                                    .font(KinemaType.microStrong)
+                                    .foregroundStyle(KinemaTheme.brass)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(KinemaTheme.brass.opacity(0.14), in: Capsule())
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            Spacer(minLength: 4)
 
             if PlaybillLibraryResolver.hasLinkedMedia(for: episode.id) {
                 PlaybillTimelineIconButton(
@@ -221,64 +164,68 @@ struct PlaybillProgrammeTimeline: View {
                     tint: KinemaTheme.accent,
                     accessibilityLabel: KinemaCopy.playbillPlayInKinema
                 ) {
-                    playShowEntry(episode, viewModel: viewModel)
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                        playShowEntry(episode, viewModel: viewModel)
+                    }
                 }
             }
 
             PlaybillTimelineIconButton(
-                systemName: canMark ? "checkmark" : "calendar.badge.clock",
+                systemName: isStamping ? "checkmark.circle.fill" : "checkmark",
                 tint: KinemaTheme.brass,
-                accessibilityLabel: canMark ? KinemaCopy.playbillStampWatched : "Episode has not aired yet",
-                isDisabled: !canMark
+                accessibilityLabel: KinemaCopy.playbillStampWatched,
+                isDisabled: isStamping
             ) {
-                markWatched(episode, in: feed.show)
+                stamp()
             }
+            .scaleEffect(isStamping ? 1.12 : 1)
+            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: isStamping)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-    }
-
-    private func timelineDot(systemName: String, active: Bool) -> some View {
-        Image(systemName: systemName)
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(active ? KinemaTheme.auditorium : KinemaTheme.secondaryText)
-            .frame(width: 22, height: 22)
-            .background(active ? KinemaTheme.brass : KinemaTheme.raisedBackground, in: Circle())
-            .frame(width: 26)
-            .zIndex(1)
-    }
-
-    private func episodeLabel(_ entry: CatalogEntry) -> String {
-        let code: String
-        if let season = entry.seasonNumber, let episode = entry.episodeNumber {
-            code = String(format: "S%02dE%02d", season, episode)
-        } else {
-            code = "Episode"
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
         }
-        guard let subtitle = entry.subtitle, !subtitle.isEmpty else { return code }
-        return "\(code) · \(subtitle)"
+        .opacity(isStamping ? 0.55 : 1)
+        .offset(x: isStamping ? 12 : 0)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: isStamping)
     }
 
-    private func markWatched(_ episode: CatalogEntry, in show: CatalogEntry) {
+    private var episodeCode: String {
+        if let season = episode.seasonNumber, let number = episode.episodeNumber {
+            return String(format: "S%02dE%02d", season, number)
+        }
+        return "Episode"
+    }
+
+    private func stamp() {
         guard let season = episode.seasonNumber, let number = episode.episodeNumber else { return }
-        guard PlaybillShowProgress.episodeAvailability(for: episode, in: show.id).canMarkWatched else { return }
+        guard PlaybillShowProgress.episodeAvailability(for: episode, in: feed.show.id).canMarkWatched else { return }
         #if os(iOS)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #endif
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.8)) {
+            isStamping = true
+        }
         _ = PlaybillStore.upsertCatalog(episode)
         Task {
             _ = PlaybillShowProgress.markEpisodeWatched(
-                showTargetID: show.id,
+                showTargetID: feed.show.id,
                 season: season,
                 episode: number,
                 includePriorUnwatched: false
             )
-            _ = await PlaybillShowProgress.reconcileTrackingState(for: show.id, allowNetwork: true)
+            _ = await PlaybillShowProgress.reconcileTrackingState(for: feed.show.id, allowNetwork: true)
+            await MainActor.run { onMarked() }
         }
     }
 }
 
+
 // MARK: - Per-show cinema reel
+
 
 struct PlaybillShowFeedCard: View {
     @Bindable var viewModel: PlayerViewModel
@@ -681,6 +628,363 @@ struct PlaybillTimelineSimpleRow: View {
         }
         .buttonStyle(.plain)
         .opacity(isWatched ? 0.52 : 1)
+    }
+}
+
+// MARK: - On the air (dedicated tab)
+
+/// Upcoming air calendar only — already-aired episodes belong in Up next.
+struct PlaybillOnTheAirTab: View {
+    @State private var days: [PlaybillScheduleDay] = []
+    @State private var isWarming = false
+    @State private var playbillToken: UUID?
+    @State private var syncTask: Task<Void, Never>?
+
+    private var calendar: Calendar { .current }
+
+    private var upcomingDays: [PlaybillScheduleDay] {
+        let today = calendar.startOfDay(for: Date())
+        return days.compactMap { day in
+            let future = day.items.filter { calendar.startOfDay(for: $0.airDate) > today }
+            guard !future.isEmpty else { return nil }
+            return PlaybillScheduleDay(date: day.date, title: day.title, items: future)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                header
+
+                if isWarming && upcomingDays.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Refreshing air dates…")
+                            .font(KinemaType.metadata)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 160, alignment: .leading)
+                } else if upcomingDays.isEmpty {
+                    emptyCard(
+                        isWarming
+                            ? "Refreshing episode dates…"
+                            : "Nothing scheduled ahead. When a new episode drops, it’ll show up in Up next."
+                    )
+                } else {
+                    ForEach(upcomingDays) { day in
+                        daySection(day)
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 16)
+            .padding(.bottom, 44)
+        }
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.automatic)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task { await refresh(forceNetwork: true) }
+        .onAppear {
+            playbillToken = EventBus.shared.subscribe { event in
+                switch event {
+                case .playbillUpdated:
+                    reloadDebounced(warm: true)
+                case .watchProgressUpdated:
+                    reloadDebounced(warm: false)
+                default:
+                    break
+                }
+            }
+        }
+        .onDisappear {
+            syncTask?.cancel()
+            if let playbillToken { EventBus.shared.unsubscribe(playbillToken) }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                KinemaSectionTitle("On the air", systemImage: "calendar")
+                Spacer()
+                if isWarming {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            Text("Future air dates for series you follow. Aired episodes land in Up next.")
+                .font(KinemaType.metadata)
+                .foregroundStyle(KinemaTheme.secondaryText)
+        }
+    }
+
+    private func daySection(_ day: PlaybillScheduleDay) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(day.title.uppercased())
+                .font(KinemaType.microBold)
+                .tracking(1.0)
+                .foregroundStyle(KinemaTheme.brass)
+
+            VStack(spacing: 8) {
+                ForEach(day.items) { item in
+                    PlaybillAirEpisodeCard(item: item)
+                }
+            }
+        }
+    }
+
+    private func emptyCard(_ message: String) -> some View {
+        Text(message)
+            .font(KinemaType.metadata)
+            .foregroundStyle(KinemaTheme.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+            }
+    }
+
+    private func refresh(forceNetwork: Bool) async {
+        // Fast path: never TMDB-warm the whole library on Air open — Backlot owns the calendar.
+        if days.isEmpty, let cached = BacklotScheduleClient.cached(horizonDays: 30, lookbackDays: 0) {
+            days = PlaybillScheduleBuilder.localizeTitles(cached.days)
+        }
+        isWarming = days.isEmpty
+        let (loaded, _) = await PlaybillScheduleBuilder.load(
+            horizonDays: 30,
+            lookbackDays: 0,
+            forceNetwork: forceNetwork
+        )
+        guard !Task.isCancelled else {
+            isWarming = false
+            return
+        }
+        if loaded.map(\.id) != days.map(\.id) {
+            days = loaded
+        } else {
+            // Same day buckets — still update items but without spring thrash.
+            days = loaded
+        }
+        isWarming = false
+        await PlaybillAirAlertScheduler.refresh()
+    }
+
+    private func reloadDebounced(warm: Bool) {
+        syncTask?.cancel()
+        syncTask = Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            await refresh(forceNetwork: warm)
+        }
+    }
+}
+
+/// Scroll-safe press feedback — never attach DragGesture to rows inside ScrollView.
+struct PlaybillCardPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: configuration.isPressed)
+    }
+}
+
+struct PlaybillAirEpisodeCard: View {
+    let item: PlaybillScheduleItem
+
+    private var calendar: Calendar { .current }
+
+    private var stillPath: String? {
+        item.episode.posterPath ?? item.episode.backdropPath ?? item.show.backdropPath ?? item.show.posterPath
+    }
+
+    private var usesEpisodeStill: Bool {
+        item.episode.posterPath != nil || item.episode.backdropPath != nil || item.show.backdropPath != nil
+    }
+
+    var body: some View {
+        NavigationLink(value: PlaybillRoute.show(item.show)) {
+            HStack(spacing: 12) {
+                PlaybillPosterThumb(
+                    path: stillPath,
+                    kind: usesEpisodeStill ? .episode : .tvShow,
+                    aspectOverride: usesEpisodeStill ? 16 / 9 : PlaybillPosterLayout.posterAspect
+                )
+                .frame(
+                    width: usesEpisodeStill ? 84 : 40,
+                    height: usesEpisodeStill ? 47 : 60
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .allowsHitTesting(false)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.show.title)
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .lineLimit(1)
+
+                    if let code = item.episodeCode {
+                        Text(code)
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                            .lineLimit(1)
+                    }
+
+                    HStack(spacing: 6) {
+                        if let name = item.episode.subtitle, !name.isEmpty {
+                            Text(name)
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                                .lineLimit(1)
+                        }
+                        Text(airsLabel)
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.brass)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.45))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlaybillCardPressStyle())
+    }
+
+    private var airsLabel: String {
+        if calendar.isDateInTomorrow(item.airDate) { return "Airs tomorrow" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE"
+        return "Airs \(formatter.string(from: item.airDate))"
+    }
+}
+
+
+// MARK: - Recently watched
+
+/// Past watches under Up next — day groups, separate episode cards (TVTime-style history).
+struct PlaybillRecentlyWatchedSection: View {
+    let days: [PlaybillTimelineSection]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 5) {
+                KinemaSectionTitle("Recently watched", systemImage: "clock.arrow.circlepath")
+                Text("Your latest check-ins — newest first.")
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+            }
+
+            ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(day.title.uppercased())
+                        .font(KinemaType.microBold)
+                        .tracking(1.0)
+                        .foregroundStyle(KinemaTheme.brass.opacity(0.72))
+
+                    VStack(spacing: 8) {
+                        ForEach(day.items) { row in
+                            PlaybillHistoryEpisodeCard(row: row)
+                        }
+                    }
+                }
+                // Recede further down the list so past feels quieter than Up next.
+                .opacity(index == 0 ? 0.72 : max(0.48, 0.72 - Double(index) * 0.08))
+            }
+        }
+    }
+}
+
+struct PlaybillHistoryEpisodeCard: View {
+    let row: PlaybillTimelineRow
+
+    private var stillPath: String? {
+        row.entry.posterPath ?? row.entry.backdropPath ?? row.showEntry?.backdropPath ?? row.showEntry?.posterPath
+    }
+
+    private var usesLandscape: Bool {
+        row.entry.kind == .episode
+    }
+
+    var body: some View {
+        NavigationLink(value: PlaybillRoute.title(row.entry, row.activityID)) {
+            HStack(spacing: 12) {
+                PlaybillPosterThumb(
+                    path: stillPath,
+                    kind: row.entry.kind,
+                    aspectOverride: usesLandscape ? 16 / 9 : PlaybillPosterLayout.posterAspect
+                )
+                .frame(
+                    width: usesLandscape ? 84 : 40,
+                    height: usesLandscape ? 47 : 60
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .opacity(0.85)
+                .allowsHitTesting(false)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.showEntry?.title ?? row.entry.title)
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.secondaryText.opacity(0.9))
+                        .lineLimit(1)
+
+                    Text(primaryLine)
+                        .font(KinemaType.labelStrong)
+                        .foregroundStyle(KinemaTheme.paper.opacity(0.82))
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        Text(row.subtitle)
+                            .font(KinemaType.micro)
+                            .foregroundStyle(KinemaTheme.secondaryText.opacity(0.85))
+                            .lineLimit(1)
+                        if let date = row.date {
+                            Text("·")
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText.opacity(0.4))
+                            Text(date, style: .relative)
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText.opacity(0.7))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.32))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(KinemaTheme.cardBackground.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(0.4), lineWidth: 0.6)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlaybillCardPressStyle())
+    }
+
+    private var primaryLine: String {
+        if row.entry.kind == .episode,
+           let season = row.entry.seasonNumber,
+           let episode = row.entry.episodeNumber {
+            return String(format: "S%02dE%02d", season, episode)
+        }
+        return row.entry.title
     }
 }
 

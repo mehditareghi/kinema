@@ -29,19 +29,24 @@ public enum TMDBClientError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .missingAPIKey: return "Add your TMDB API key in Preferences → Playbill."
-        case .invalidResponse: return "Could not read TMDB response."
-        case .httpStatus(let code): return "TMDB request failed (HTTP \(code))."
-        case .notFound: return "Title not found on TMDB."
-        case .networkUnavailable: return "Connect to refresh or discover Playbill titles. Your saved data is still available."
+        case .missingAPIKey:
+            return "Sign in to Backlot in Preferences → Playbill to discover and refresh titles."
+        case .invalidResponse:
+            return "Could not read TMDB response."
+        case .httpStatus(let code):
+            return "TMDB request failed (HTTP \(code))."
+        case .notFound:
+            return "Title not found on TMDB."
+        case .networkUnavailable:
+            return "Connect to refresh or discover Playbill titles. Your saved data is still available."
         }
     }
 }
 
+/// TMDB metadata via Backlot (`/api/tmdb/*`). The API key lives only on the server.
 @MainActor
 public enum TMDBClient {
-    private static let baseURL = URL(string: "https://api.themoviedb.org/3")!
-
+    /// Poster CDN URLs do not require auth; keep building them locally.
     public static func posterURL(path: String?, size: TMDBImageSize = .posterW500) -> URL? {
         guard let path, !path.isEmpty else { return nil }
         return URL(string: "https://image.tmdb.org/t/p/\(size.rawValue)\(path)")
@@ -50,74 +55,42 @@ public enum TMDBClient {
     public static func search(query: String) async throws -> [PlaybillSearchResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let json = try await request(path: "search/multi", queryItems: [
-            URLQueryItem(name: "query", value: trimmed),
-            URLQueryItem(name: "include_adult", value: "false")
-        ])
+        let json = try await backlotGET(
+            "api/tmdb/search/",
+            queryItems: [URLQueryItem(name: "query", value: trimmed)]
+        )
         guard let results = json["results"] as? [[String: Any]] else { return [] }
-
-        return results.compactMap { item in
-            guard let mediaType = item["media_type"] as? String else { return nil }
-            switch mediaType {
-            case "movie":
-                guard let id = item["id"] as? Int,
-                      let title = item["title"] as? String else { return nil }
-                let year = yearFromDate(item["release_date"] as? String)
-                return PlaybillSearchResult(
-                    id: CatalogEntry.movieID(id),
-                    kind: .movie,
-                    tmdbID: id,
-                    title: title,
-                    subtitle: nil,
-                    year: year,
-                    overview: item["overview"] as? String,
-                    posterPath: item["poster_path"] as? String
-                )
-            case "tv":
-                guard let id = item["id"] as? Int,
-                      let title = item["name"] as? String else { return nil }
-                let year = yearFromDate(item["first_air_date"] as? String)
-                return PlaybillSearchResult(
-                    id: CatalogEntry.showID(id),
-                    kind: .tvShow,
-                    tmdbID: id,
-                    title: title,
-                    subtitle: nil,
-                    year: year,
-                    overview: item["overview"] as? String,
-                    posterPath: item["poster_path"] as? String
-                )
-            default:
-                return nil
-            }
-        }
+        return results.compactMap(searchResult(from:))
     }
 
     public static func fetchMovie(id: Int) async throws -> CatalogEntry {
-        let json = try await request(path: "movie/\(id)")
-        return catalogEntryFromMovie(json, id: id)
+        let json = try await backlotGET("api/tmdb/movies/\(id)/")
+        guard let entry = catalogEntry(fromBacklot: json) else { throw TMDBClientError.invalidResponse }
+        return entry
     }
 
     public static func fetchTVShow(id: Int) async throws -> CatalogEntry {
-        let json = try await request(path: "tv/\(id)")
-        return catalogEntryFromShow(json, id: id)
+        let json = try await backlotGET("api/tmdb/tv/\(id)/")
+        guard let entry = catalogEntry(fromBacklot: json) else { throw TMDBClientError.invalidResponse }
+        return entry
     }
 
     public static func fetchEpisode(showID: Int, season: Int, episode: Int) async throws -> CatalogEntry {
-        let json = try await request(path: "tv/\(showID)/season/\(season)/episode/\(episode)")
-        let showJSON = try await request(path: "tv/\(showID)")
-        let showTitle = showJSON["name"] as? String ?? "Series"
-        return catalogEntryFromEpisode(json, showID: showID, showTitle: showTitle, season: season, episode: episode)
+        let json = try await backlotGET(
+            "api/tmdb/tv/\(showID)/seasons/\(season)/episodes/\(episode)/"
+        )
+        guard let entry = catalogEntry(fromBacklot: json) else { throw TMDBClientError.invalidResponse }
+        return entry
     }
 
     public static func fetchSeasonSummaries(showID: Int) async throws -> [TMDBSeasonSummary] {
-        let json = try await request(path: "tv/\(showID)")
+        let json = try await backlotGET("api/tmdb/tv/\(showID)/seasons/")
         guard let seasons = json["seasons"] as? [[String: Any]] else { return [] }
         return seasons.compactMap { season in
-            guard let number = season["season_number"] as? Int else { return nil }
+            guard let number = season["seasonNumber"] as? Int else { return nil }
             return TMDBSeasonSummary(
                 seasonNumber: number,
-                episodeCount: season["episode_count"] as? Int ?? 0,
+                episodeCount: season["episodeCount"] as? Int ?? 0,
                 name: season["name"] as? String
             )
         }
@@ -125,16 +98,16 @@ public enum TMDBClient {
     }
 
     public static func fetchSeasonEpisodes(showID: Int, season: Int) async throws -> [TMDBEpisodeSummary] {
-        let json = try await request(path: "tv/\(showID)/season/\(season)")
+        let json = try await backlotGET("api/tmdb/tv/\(showID)/seasons/\(season)/")
         guard let episodes = json["episodes"] as? [[String: Any]] else { return [] }
         return episodes.compactMap { episode in
-            guard let number = episode["episode_number"] as? Int else { return nil }
+            guard let number = episode["episodeNumber"] as? Int else { return nil }
             return TMDBEpisodeSummary(
                 episodeNumber: number,
                 name: episode["name"] as? String ?? "Episode \(number)",
-                airDate: dateFromString(episode["air_date"] as? String),
-                runtimeMinutes: episode["runtime"] as? Int,
-                stillPath: episode["still_path"] as? String
+                airDate: dateFromString(episode["airDate"] as? String),
+                runtimeMinutes: episode["runtimeMinutes"] as? Int,
+                stillPath: episode["stillPath"] as? String
             )
         }
         .sorted { $0.episodeNumber < $1.episodeNumber }
@@ -152,173 +125,110 @@ public enum TMDBClient {
     }
 
     public static func searchBestMatch(title: String, year: Int? = nil, kind: PlaybillMediaKind) async throws -> PlaybillSearchResult? {
-        let results = try await search(query: title)
-        let filtered = results.filter { candidate in
-            switch kind {
-            case .movie: return candidate.kind == .movie
-            case .tvShow, .episode: return candidate.kind == .tvShow
-            }
-        }
-        guard !filtered.isEmpty else { return nil }
-
-        let normalizedTitle = normalizedSearchTitle(title)
+        var items = [
+            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: "kind", value: kind == .movie ? "movie" : "tvShow"),
+        ]
         if let year {
-            if let exact = filtered.first(where: {
-                normalizedSearchTitle($0.title) == normalizedTitle && $0.year == year
-            }) {
-                return exact
-            }
-            if let exact = filtered.first(where: { normalizedSearchTitle($0.title) == normalizedTitle }) {
-                return exact
-            }
-            if let exact = filtered.first(where: { $0.year == year }) {
-                return exact
-            }
+            items.append(URLQueryItem(name: "year", value: String(year)))
         }
-        if let exact = filtered.first(where: { normalizedSearchTitle($0.title) == normalizedTitle }) {
-            return exact
-        }
-        return filtered.first
+        let json = try await backlotGET("api/tmdb/best-match/", queryItems: items)
+        guard let result = json["result"] as? [String: Any] else { return nil }
+        return searchResult(from: result)
     }
 
-    private static func normalizedSearchTitle(_ value: String) -> String {
-        value
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-            .lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .joined()
-    }
+    // MARK: - Backlot transport
 
-    private static func request(path: String, queryItems: [URLQueryItem] = []) async throws -> [String: Any] {
+    private static func backlotGET(
+        _ path: String,
+        queryItems: [URLQueryItem] = []
+    ) async throws -> [String: Any] {
         guard PlaybillPreferencesStore.isConfigured else {
             throw TMDBClientError.missingAPIKey
         }
-
-        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        var items = queryItems
-        items.append(URLQueryItem(name: "api_key", value: PlaybillPreferencesStore.tmdbAPIKey))
-        components.queryItems = items
-
-        guard let url = components.url else { throw TMDBClientError.invalidResponse }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 20
-
-        let data: Data
-        let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
-        } catch let error as URLError where [
-            .notConnectedToInternet,
-            .networkConnectionLost,
-            .cannotFindHost,
-            .cannotConnectToHost,
-            .timedOut
-        ].contains(error.code) {
-            throw TMDBClientError.networkUnavailable
-        }
-        guard let http = response as? HTTPURLResponse else { throw TMDBClientError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else { throw TMDBClientError.httpStatus(http.statusCode) }
-
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return try await BacklotHTTPClient.getJSON(path: path, queryItems: queryItems)
+        } catch let error as BacklotClientError {
+            throw mapBacklotError(error)
+        } catch let error as TMDBClientError {
+            throw error
+        } catch {
             throw TMDBClientError.invalidResponse
         }
-        return json
     }
 
-    private static func yearFromDate(_ value: String?) -> Int? {
-        guard let value, value.count >= 4 else { return nil }
-        return Int(value.prefix(4))
+    private static func mapBacklotError(_ error: BacklotClientError) -> TMDBClientError {
+        switch error {
+        case .notSignedIn, .invalidCredentials, .weakPassword:
+            return .missingAPIKey
+        case .networkUnavailable:
+            return .networkUnavailable
+        case .httpStatus(let code):
+            return .httpStatus(code)
+        case .invalidBaseURL, .invalidResponse, .serverMessage:
+            return .invalidResponse
+        }
+    }
+
+    private static func searchResult(from item: [String: Any]) -> PlaybillSearchResult? {
+        guard let id = item["id"] as? String,
+              let kindRaw = item["kind"] as? String,
+              let kind = PlaybillMediaKind(rawValue: kindRaw),
+              let tmdbID = item["tmdbID"] as? Int,
+              let title = item["title"] as? String
+        else {
+            return nil
+        }
+        return PlaybillSearchResult(
+            id: id,
+            kind: kind,
+            tmdbID: tmdbID,
+            title: title,
+            subtitle: item["subtitle"] as? String,
+            year: item["year"] as? Int,
+            overview: item["overview"] as? String,
+            posterPath: item["posterPath"] as? String
+        )
+    }
+
+    private static func catalogEntry(fromBacklot json: [String: Any]) -> CatalogEntry? {
+        guard let id = json["id"] as? String,
+              let kindRaw = json["kind"] as? String,
+              let kind = PlaybillMediaKind(rawValue: kindRaw),
+              let tmdbID = json["tmdbID"] as? Int,
+              let title = json["title"] as? String
+        else {
+            return nil
+        }
+        return CatalogEntry(
+            id: id,
+            kind: kind,
+            tmdbID: tmdbID,
+            parentShowID: json["parentShowID"] as? String,
+            title: title,
+            subtitle: json["subtitle"] as? String,
+            year: json["year"] as? Int,
+            overview: json["overview"] as? String,
+            posterPath: json["posterPath"] as? String,
+            backdropPath: json["backdropPath"] as? String,
+            genres: json["genres"] as? [String] ?? [],
+            runtimeMinutes: json["runtimeMinutes"] as? Int,
+            seasonNumber: json["seasonNumber"] as? Int,
+            episodeNumber: json["episodeNumber"] as? Int,
+            episodeAirDate: dateFromString(json["episodeAirDate"] as? String),
+            cachedAt: Date(),
+            seriesStatus: json["seriesStatus"] as? String,
+            seriesInProduction: json["seriesInProduction"] as? Bool,
+            nextEpisodeAirDate: dateFromString(json["nextEpisodeAirDate"] as? String),
+            totalEpisodeCount: json["totalEpisodeCount"] as? Int,
+            lastAiredSeasonNumber: json["lastAiredSeasonNumber"] as? Int,
+            lastAiredEpisodeNumber: json["lastAiredEpisodeNumber"] as? Int,
+            lastEpisodeAirDate: dateFromString(json["lastEpisodeAirDate"] as? String)
+        )
     }
 
     private static func dateFromString(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: value)
-    }
-
-    private static func genreNames(_ json: [String: Any]) -> [String] {
-        (json["genres"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
-    }
-
-    private static func catalogEntryFromMovie(_ json: [String: Any], id: Int) -> CatalogEntry {
-        CatalogEntry(
-            id: CatalogEntry.movieID(id),
-            kind: .movie,
-            tmdbID: id,
-            parentShowID: nil,
-            title: json["title"] as? String ?? "Movie",
-            subtitle: nil,
-            year: yearFromDate(json["release_date"] as? String),
-            overview: json["overview"] as? String,
-            posterPath: json["poster_path"] as? String,
-            backdropPath: json["backdrop_path"] as? String,
-            genres: genreNames(json),
-            runtimeMinutes: json["runtime"] as? Int,
-            seasonNumber: nil,
-            episodeNumber: nil,
-            cachedAt: Date()
-        )
-    }
-
-    private static func catalogEntryFromShow(_ json: [String: Any], id: Int) -> CatalogEntry {
-        let nextEpisode = json["next_episode_to_air"] as? [String: Any]
-        let lastEpisode = json["last_episode_to_air"] as? [String: Any]
-        return CatalogEntry(
-            id: CatalogEntry.showID(id),
-            kind: .tvShow,
-            tmdbID: id,
-            parentShowID: nil,
-            title: json["name"] as? String ?? "Series",
-            subtitle: nil,
-            year: yearFromDate(json["first_air_date"] as? String),
-            overview: json["overview"] as? String,
-            posterPath: json["poster_path"] as? String,
-            backdropPath: json["backdrop_path"] as? String,
-            genres: genreNames(json),
-            runtimeMinutes: (json["episode_run_time"] as? [Int])?.first,
-            seasonNumber: nil,
-            episodeNumber: nil,
-            cachedAt: Date(),
-            seriesStatus: json["status"] as? String,
-            seriesInProduction: json["in_production"] as? Bool,
-            nextEpisodeAirDate: dateFromString(nextEpisode?["air_date"] as? String),
-            totalEpisodeCount: json["number_of_episodes"] as? Int,
-            lastAiredSeasonNumber: lastEpisode?["season_number"] as? Int,
-            lastAiredEpisodeNumber: lastEpisode?["episode_number"] as? Int,
-            lastEpisodeAirDate: dateFromString(
-                (lastEpisode?["air_date"] as? String) ?? (json["last_air_date"] as? String)
-            )
-        )
-    }
-
-    private static func catalogEntryFromEpisode(
-        _ json: [String: Any],
-        showID: Int,
-        showTitle: String,
-        season: Int,
-        episode: Int
-    ) -> CatalogEntry {
-        CatalogEntry(
-            id: CatalogEntry.episodeID(showTmdbID: showID, season: season, episode: episode),
-            kind: .episode,
-            tmdbID: showID,
-            parentShowID: CatalogEntry.showID(showID),
-            title: showTitle,
-            subtitle: json["name"] as? String,
-            year: yearFromDate(json["air_date"] as? String),
-            overview: json["overview"] as? String,
-            posterPath: json["still_path"] as? String ?? json["poster_path"] as? String,
-            backdropPath: json["still_path"] as? String,
-            genres: [],
-            runtimeMinutes: json["runtime"] as? Int,
-            seasonNumber: season,
-            episodeNumber: episode,
-            episodeAirDate: dateFromString(json["air_date"] as? String),
-            cachedAt: Date()
-        )
+        return PlaybillJSON.parseDateString(value)
     }
 }

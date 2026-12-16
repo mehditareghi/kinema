@@ -14,6 +14,8 @@ public enum KinemaEvent: Sendable {
     case watchProgressUpdated
     case playbillUpdated
     case playbillMatchPromptRequested
+    /// Open Playbill → On the air (e.g. air-alert notification tap).
+    case openPlaybillAir
     case resumedFrom(TimeInterval)
     case libraryChanged
 }

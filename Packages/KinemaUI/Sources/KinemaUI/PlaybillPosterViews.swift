@@ -307,10 +307,11 @@ struct PlaybillTitleDetailView: View {
     private var hasLocalMedia: Bool { !localMedia.isEmpty }
     private var hasPartialProgress: Bool { titleProgress?.hasPartialResume == true }
     private var earliestWatchDate: Date { item.entry.episodeAirDate ?? .distantPast }
+    private var usesEpisodeStill: Bool { item.entry.kind == .episode }
     private var headerPosterSize: CGSize {
-        item.entry.kind == .episode
-            ? CGSize(width: 132, height: 74)
-            : CGSize(width: 124, height: 186)
+        usesEpisodeStill
+            ? CGSize(width: 84, height: 47)
+            : CGSize(width: 40, height: 60)
     }
     private var repeatCount: Int {
         if item.entry.kind == .episode,
@@ -330,130 +331,146 @@ struct PlaybillTitleDetailView: View {
         ZStack {
             KinemaBackdrop()
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    HStack(alignment: .top, spacing: 18) {
-                        PlaybillPosterThumb(path: item.entry.posterPath, kind: item.entry.kind)
-                            .frame(width: headerPosterSize.width, height: headerPosterSize.height)
-                            .overlay(alignment: .bottomTrailing) {
-                                if repeatCount > 1 {
-                                    PlaybillRepeatBadge(count: repeatCount, scale: .poster)
-                                        .padding(8)
-                                }
-                            }
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(item.entry.displayTitle)
-                                .font(KinemaType.title)
-                                .foregroundStyle(KinemaTheme.paper)
-                            if let overview = item.entry.overview, !overview.isEmpty {
-                                Text(overview)
-                                    .font(KinemaType.label)
-                                    .foregroundStyle(KinemaTheme.secondaryText)
-                                    .lineLimit(6)
-                            }
-                            HStack(spacing: 8) {
-                                metaChip("\(PlaybillStore.watchCount(for: item.entry.id)) watches")
-                                if repeatCount > 1 {
-                                    PlaybillRepeatBadge(count: repeatCount)
-                                }
-                                if let runtime = item.entry.runtimeMinutes {
-                                    metaChip("\(runtime) min")
-                                }
-                            }
-                        }
-                    }
+                LazyVStack(alignment: .leading, spacing: 28) {
+                    titleHeader
 
                     if hasPartialProgress, let titleProgress {
-                        KinemaSectionTitle(KinemaCopy.playbillInProgress, systemImage: "play.circle")
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("Resume \(formatTime(titleProgress.position))")
-                                    .font(KinemaType.labelStrong)
-                                Spacer()
-                                if titleProgress.duration > 0 {
-                                    Text("\(formatTime(max(0, titleProgress.duration - titleProgress.position))) left")
-                                        .font(KinemaType.metadata)
-                                        .foregroundStyle(KinemaTheme.secondaryText)
+                        VStack(alignment: .leading, spacing: 12) {
+                            KinemaSectionTitle(KinemaCopy.playbillInProgress, systemImage: "play.circle")
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Resume \(formatTime(titleProgress.position))")
+                                        .font(KinemaType.labelStrong)
+                                        .foregroundStyle(KinemaTheme.paper)
+                                    if titleProgress.duration > 0 {
+                                        Text("\(formatTime(max(0, titleProgress.duration - titleProgress.position))) left")
+                                            .font(KinemaType.micro)
+                                            .foregroundStyle(KinemaTheme.secondaryText)
+                                    }
+                                    ProgressView(value: titleProgress.fraction)
+                                        .tint(KinemaTheme.accent)
+                                }
+                                Spacer(minLength: 0)
+                                if hasLocalMedia {
+                                    PlaybillTimelineIconButton(
+                                        systemName: "play.fill",
+                                        tint: KinemaTheme.accent,
+                                        accessibilityLabel: KinemaCopy.playbillResumeInKinema,
+                                        action: playInKinema
+                                    )
                                 }
                             }
-                            ProgressView(value: titleProgress.fraction)
-                                .tint(KinemaTheme.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                            }
                         }
-                        .padding(12)
-                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    } else if hasLocalMedia {
+                        Button(action: playInKinema) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(KinemaTheme.accent)
+                                    .frame(width: 36, height: 36)
+                                    .background(KinemaTheme.accent.opacity(0.14), in: Circle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(KinemaCopy.playbillPlayInKinema)
+                                        .font(KinemaType.labelStrong)
+                                        .foregroundStyle(KinemaTheme.paper)
+                                    if localMedia.count > 1 {
+                                        Text("\(localMedia.count) matching files")
+                                            .font(KinemaType.micro)
+                                            .foregroundStyle(KinemaTheme.secondaryText)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.45))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlaybillCardPressStyle())
                     }
 
-                    if hasLocalMedia {
-                        Button(action: playInKinema) {
-                            Label(
-                                hasPartialProgress ? KinemaCopy.playbillResumeInKinema : KinemaCopy.playbillPlayInKinema,
-                                systemImage: hasPartialProgress ? "play.circle.fill" : "play.fill"
-                            )
-                            .font(KinemaType.controlLabel)
-                            .frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .firstTextBaseline) {
+                            KinemaSectionTitle("Watch history", systemImage: "clock")
+                            Spacer(minLength: 8)
+                            Menu {
+                                Button {
+                                    newWatchedAt = Date()
+                                    isAddingWatchDate = true
+                                } label: {
+                                    Label("Add watch date", systemImage: "calendar.badge.plus")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(KinemaTheme.brass.opacity(0.85))
+                            }
+                            .accessibilityLabel("Watch history options")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(KinemaTheme.accent)
-                        .kinemaComposerButtonStyle()
 
-                        if localMedia.count > 1 {
-                            Text("\(localMedia.count) matching files in your library")
+                        if history.isEmpty {
+                            Text("No entries yet.")
                                 .font(KinemaType.metadata)
                                 .foregroundStyle(KinemaTheme.secondaryText)
-                        }
-                    }
-
-                    HStack {
-                        KinemaSectionTitle("Watch history", systemImage: "clock")
-                        Spacer()
-                        Menu {
-                            Button {
-                                newWatchedAt = Date()
-                                isAddingWatchDate = true
-                            } label: {
-                                Label("Add watch date", systemImage: "calendar.badge.plus")
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                                }
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(history) { activity in
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(activity.watchedAt.formatted(date: .abbreviated, time: .shortened))
+                                                .font(KinemaType.labelStrong)
+                                                .foregroundStyle(KinemaTheme.paper)
+                                            Text(activity.source.rawValue.capitalized)
+                                                .font(KinemaType.micro)
+                                                .foregroundStyle(KinemaTheme.secondaryText)
+                                        }
+                                        Spacer(minLength: 0)
+                                        PlaybillTimelineIconButton(
+                                            systemName: "calendar",
+                                            tint: KinemaTheme.brass,
+                                            accessibilityLabel: KinemaCopy.playbillEditWatchedDate
+                                        ) {
+                                            editingActivity = activity
+                                            editedWatchedAt = activity.watchedAt
+                                        }
+                                        PlaybillTimelineIconButton(
+                                            systemName: "trash",
+                                            tint: KinemaTheme.accent,
+                                            accessibilityLabel: "Remove watch entry"
+                                        ) {
+                                            pendingActivityRemoval = activity
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(KinemaTheme.cardBackground.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(KinemaTheme.hairline.opacity(0.4), lineWidth: 0.6)
+                                    }
+                                }
                             }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(KinemaTheme.secondaryText)
-                        }
-                        .help("Watch history options")
-                        .accessibilityLabel("Watch history options")
-                    }
-
-                    if history.isEmpty {
-                        Text("No entries yet.")
-                            .font(KinemaType.metadata)
-                            .foregroundStyle(KinemaTheme.secondaryText)
-                    } else {
-                        ForEach(history) { activity in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(activity.watchedAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(KinemaType.labelStrong)
-                                    Text(activity.source.rawValue.capitalized)
-                                        .font(KinemaType.metadata)
-                                        .foregroundStyle(KinemaTheme.secondaryText)
-                                }
-                                Spacer()
-                                Button {
-                                    editingActivity = activity
-                                    editedWatchedAt = activity.watchedAt
-                                } label: {
-                                    Image(systemName: "calendar")
-                                }
-                                .buttonStyle(.borderless)
-                                .help(KinemaCopy.playbillEditWatchedDate)
-                                Button(role: .destructive) {
-                                    pendingActivityRemoval = activity
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                            .padding(12)
-                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                     }
 
@@ -462,15 +479,24 @@ struct PlaybillTitleDetailView: View {
                             confirmsTitleRecordsRemoval = true
                         } label: {
                             Text("Remove watch records for this title")
-                                .font(KinemaType.controlLabel)
+                                .font(KinemaType.microStrong)
+                                .foregroundStyle(KinemaTheme.accent)
                                 .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                                }
                         }
-                        .buttonStyle(.bordered)
-                        .kinemaComposerButtonStyle()
+                        .buttonStyle(PlaybillCardPressStyle())
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 28)
+                .padding(.top, 18)
+                .padding(.bottom, 44)
             }
+            .scrollContentBackground(.hidden)
         }
         .navigationTitle(KinemaCopy.playbillDetailTitle)
         .overlay(alignment: .bottom) {
@@ -606,13 +632,55 @@ struct PlaybillTitleDetailView: View {
         }
     }
 
-    private func metaChip(_ text: String) -> some View {
+    private var titleHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            PlaybillPosterThumb(
+                path: item.entry.posterPath ?? item.entry.backdropPath,
+                kind: usesEpisodeStill ? .episode : item.entry.kind,
+                aspectOverride: usesEpisodeStill ? 16 / 9 : PlaybillPosterLayout.posterAspect
+            )
+            .frame(width: headerPosterSize.width, height: headerPosterSize.height)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.entry.kind == .episode ? (item.entry.subtitle ?? item.entry.title) : item.entry.title)
+                    .font(KinemaType.labelStrong)
+                    .foregroundStyle(KinemaTheme.paper)
+                    .fixedSize(horizontal: false, vertical: true)
+                if item.entry.kind == .episode,
+                   let season = item.entry.seasonNumber,
+                   let episode = item.entry.episodeNumber {
+                    Text(String(format: "S%02dE%02d", season, episode))
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                }
+                HStack(spacing: 6) {
+                    brassChip("\(PlaybillStore.watchCount(for: item.entry.id)) watches")
+                    if repeatCount > 1 {
+                        PlaybillRepeatBadge(count: repeatCount)
+                    }
+                    if let runtime = item.entry.runtimeMinutes {
+                        brassChip("\(runtime) min")
+                    }
+                }
+                if let overview = item.entry.overview, !overview.isEmpty {
+                    Text(overview)
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .lineLimit(3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func brassChip(_ text: String) -> some View {
         Text(text)
             .font(KinemaType.microStrong)
-            .foregroundStyle(KinemaTheme.secondaryText)
+            .foregroundStyle(KinemaTheme.brass)
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(KinemaTheme.raisedBackground, in: Capsule())
+            .padding(.vertical, 3)
+            .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
     }
 
     private func reloadDetail() {
@@ -697,15 +765,18 @@ struct PlaybillShowDetailView: View {
         ZStack {
             KinemaBackdrop()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 28) {
                     header
                     progressCard
                     trackingBlock
                     seasonsBlock
                     actionsBlock
                 }
-                .padding(24)
+                .padding(.horizontal, 28)
+                .padding(.top, 18)
+                .padding(.bottom, 44)
             }
+            .scrollContentBackground(.hidden)
         }
         .navigationTitle(show.title)
         .overlay(alignment: .bottom) {
@@ -807,52 +878,65 @@ struct PlaybillShowDetailView: View {
     private var trackingBlock: some View {
         if isTracked, let summary {
             let status = derivedDisplayStatus(summary)
-            HStack(spacing: 14) {
-                Image(systemName: status.icon)
-                    .foregroundStyle(status.tint)
-                    .frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Series status")
-                        .font(KinemaType.metadata)
-                        .foregroundStyle(KinemaTheme.secondaryText)
-                    Text(status.label)
-                        .font(KinemaType.labelStrong)
-                        .foregroundStyle(KinemaTheme.paper)
+            VStack(alignment: .leading, spacing: 12) {
+                KinemaSectionTitle("Status", systemImage: "antenna.radiowaves.left.and.right")
+                HStack(spacing: 12) {
+                    Image(systemName: status.icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(status.tint)
+                        .frame(width: 36, height: 36)
+                        .background(status.tint.opacity(0.14), in: Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(status.label)
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                        Text("Updated automatically from your watches")
+                            .font(KinemaType.micro)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    Text("Auto")
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.brass)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
                 }
-                Spacer()
-                Text("Automatic")
-                    .font(KinemaType.microBold)
-                    .foregroundStyle(KinemaTheme.secondaryText)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(KinemaTheme.raisedBackground, in: Capsule())
-            }
-            .padding(14)
-            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(KinemaTheme.hairline.opacity(0.6), lineWidth: 0.6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                }
             }
         } else if let tracked = PlaybillStore.trackedShow(for: show.id) {
-            HStack(spacing: 14) {
-                Image(systemName: tracked.status.icon)
-                    .foregroundStyle(tracked.status.tint)
-                    .frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Series status")
-                        .font(KinemaType.metadata)
-                        .foregroundStyle(KinemaTheme.secondaryText)
-                    Text(tracked.status.label)
-                        .font(KinemaType.labelStrong)
-                        .foregroundStyle(KinemaTheme.paper)
+            VStack(alignment: .leading, spacing: 12) {
+                KinemaSectionTitle("Status", systemImage: "antenna.radiowaves.left.and.right")
+                HStack(spacing: 12) {
+                    Image(systemName: tracked.status.icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(tracked.status.tint)
+                        .frame(width: 36, height: 36)
+                        .background(tracked.status.tint.opacity(0.14), in: Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(tracked.status.label)
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                        Text("Last confirmed")
+                            .font(KinemaType.micro)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer()
-                Text("Last confirmed")
-                    .font(KinemaType.microBold)
-                    .foregroundStyle(KinemaTheme.secondaryText)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                }
             }
-            .padding(14)
-            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -861,21 +945,33 @@ struct PlaybillShowDetailView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 18) {
-            PlaybillPosterThumb(path: show.posterPath, kind: .tvShow)
-                .frame(width: 124, height: 186)
+        HStack(alignment: .top, spacing: 12) {
+            PlaybillPosterThumb(
+                path: show.posterPath,
+                kind: .tvShow,
+                aspectOverride: PlaybillPosterLayout.posterAspect
+            )
+            .frame(width: 40, height: 60)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(show.displayTitle)
-                    .font(KinemaType.title)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(show.title)
+                    .font(KinemaType.labelStrong)
                     .foregroundStyle(KinemaTheme.paper)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let year = show.year {
+                    Text(String(year))
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                }
                 if let overview = show.overview, !overview.isEmpty {
                     Text(overview)
-                        .font(KinemaType.label)
+                        .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
-                        .lineLimit(6)
+                        .lineLimit(3)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -885,41 +981,106 @@ struct PlaybillShowDetailView: View {
             ProgressView()
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if let summary {
-            KinemaCard(title: KinemaCopy.playbillNextEpisode, icon: "play.tv") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(summary.watchedEpisodeCount) episodes watched")
-                        .font(KinemaType.labelStrong)
-                    if summary.missedAiredCount > 0 {
-                        Text("\(summary.missedAiredCount) \(KinemaCopy.playbillMissedEpisodes.lowercased())")
-                            .font(KinemaType.metadata)
-                            .foregroundStyle(KinemaTheme.accent)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    KinemaSectionTitle(KinemaCopy.playbillNextEpisode, systemImage: "play.square.stack")
+                    Spacer(minLength: 8)
+                    Text("\(summary.watchedEpisodeCount)")
+                        .font(KinemaType.metadataStrong)
+                        .foregroundStyle(KinemaTheme.brass)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
+                }
+
+                if let next = summary.nextEpisode,
+                   let season = next.seasonNumber,
+                   let episode = next.episodeNumber {
+                    let still = next.posterPath ?? next.backdropPath ?? show.backdropPath ?? show.posterPath
+                    let usesStill = next.posterPath != nil || next.backdropPath != nil || show.backdropPath != nil
+                    HStack(spacing: 12) {
+                        PlaybillPosterThumb(
+                            path: still,
+                            kind: usesStill ? .episode : .tvShow,
+                            aspectOverride: usesStill ? 16 / 9 : PlaybillPosterLayout.posterAspect
+                        )
+                        .frame(width: usesStill ? 84 : 40, height: usesStill ? 47 : 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(show.title)
+                                .font(KinemaType.microStrong)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                                .lineLimit(1)
+                            Text(String(format: "S%02dE%02d", season, episode))
+                                .font(KinemaType.labelStrong)
+                                .foregroundStyle(KinemaTheme.paper)
+                            HStack(spacing: 6) {
+                                if let name = next.subtitle, !name.isEmpty {
+                                    Text(name)
+                                        .font(KinemaType.micro)
+                                        .foregroundStyle(KinemaTheme.secondaryText)
+                                        .lineLimit(1)
+                                }
+                                if summary.missedAiredCount > 1 {
+                                    Text("+\(summary.missedAiredCount - 1)")
+                                        .font(KinemaType.microStrong)
+                                        .foregroundStyle(KinemaTheme.brass)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
+                                }
+                            }
+                            nextEpisodeAvailabilityLabel(next)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if PlaybillLibraryResolver.hasLinkedMedia(for: next.id) {
+                            PlaybillTimelineIconButton(
+                                systemName: "play.fill",
+                                tint: KinemaTheme.accent,
+                                accessibilityLabel: KinemaCopy.playbillPlayInKinema
+                            ) {
+                                playShowEntry(next, viewModel: viewModel)
+                                dismiss()
+                            }
+                        }
                     }
-                    if let next = summary.nextEpisode,
-                       let season = next.seasonNumber,
-                       let episode = next.episodeNumber {
-                        Text("\(next.subtitle ?? "Episode") · S\(String(format: "%02d", season))E\(String(format: "%02d", episode))")
-                            .font(KinemaType.metadata)
-                            .foregroundStyle(KinemaTheme.secondaryText)
-                        nextEpisodeAvailabilityLabel(next)
-                    } else if summary.watchedEpisodeCount > 0 {
-                        Text("You're caught up.")
-                            .font(KinemaType.metadata)
-                            .foregroundStyle(KinemaTheme.secondaryText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
                     }
+                } else {
+                    Text(summary.watchedEpisodeCount > 0 ? "You’re caught up on aired episodes." : "No next episode yet.")
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                        }
                 }
             }
         } else {
-            KinemaCard(title: "Episode data unavailable", icon: "wifi.slash") {
+            VStack(alignment: .leading, spacing: 12) {
+                KinemaSectionTitle("Episode data", systemImage: "wifi.slash")
                 Text(connectivity.isOnline
                     ? "Kinema could not refresh this series. Its last confirmed status has been preserved."
                     : "This series was not fully prepared for offline use. Its last confirmed status has been preserved.")
                     .font(KinemaType.metadata)
                     .foregroundStyle(KinemaTheme.secondaryText)
-                if let updatedAt = PlaybillStore.showMetadataSnapshot(for: show.id)?.updatedAt {
-                    Text("Saved episode data updated \(updatedAt.formatted(date: .abbreviated, time: .shortened)).")
-                        .font(KinemaType.micro)
-                        .foregroundStyle(KinemaTheme.secondaryText.opacity(0.75))
-                }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                    }
             }
         }
     }
@@ -927,32 +1088,26 @@ struct PlaybillShowDetailView: View {
     @ViewBuilder
     private var seasonsBlock: some View {
         if !isLoading, !seasonRows.isEmpty {
-            KinemaSectionTitle("Episodes", systemImage: "list.number")
+            VStack(alignment: .leading, spacing: 12) {
+                KinemaSectionTitle("Episodes", systemImage: "list.number")
+                Text("Tap an episode to mark watched or open history.")
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+            }
 
             ForEach(seasonRows, id: \.season.seasonNumber) { row in
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(row.season.name ?? "Season \(row.season.seasonNumber)")
-                        .font(KinemaType.labelStrong)
-                        .foregroundStyle(KinemaTheme.paper)
-                        .padding(.bottom, 8)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text((row.season.name ?? "Season \(row.season.seasonNumber)").uppercased())
+                        .font(KinemaType.microBold)
+                        .tracking(1.0)
+                        .foregroundStyle(KinemaTheme.brass)
 
-                    VStack(spacing: 0) {
+                    VStack(spacing: 8) {
                         ForEach(row.episodes, id: \.episodeNumber) { episode in
                             episodeRow(season: row.season.seasonNumber, episode: episode)
-                            if episode.episodeNumber != row.episodes.last?.episodeNumber {
-                                Divider()
-                                    .overlay(KinemaTheme.hairline.opacity(0.45))
-                                    .padding(.leading, 44)
-                            }
                         }
                     }
-                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(KinemaTheme.hairline.opacity(0.55), lineWidth: 0.6)
-                    }
                 }
-                .padding(.bottom, 14)
             }
         } else if !isLoading {
             Label(
@@ -961,6 +1116,13 @@ struct PlaybillShowDetailView: View {
             )
             .font(KinemaType.metadata)
             .foregroundStyle(KinemaTheme.secondaryText)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+            }
         }
     }
 
@@ -982,6 +1144,8 @@ struct PlaybillShowDetailView: View {
             season: season,
             episode: episode.episodeNumber
         )
+        let still = episode.stillPath ?? show.backdropPath ?? show.posterPath
+        let usesStill = episode.stillPath != nil || show.backdropPath != nil
 
         return Button {
             if watched {
@@ -991,39 +1155,48 @@ struct PlaybillShowDetailView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Text(String(format: "%02d", episode.episodeNumber))
-                    .font(.system(.caption, design: .rounded).weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(watched ? KinemaTheme.secondaryText : KinemaTheme.brass)
-                    .frame(width: 28, alignment: .trailing)
+                PlaybillPosterThumb(
+                    path: still,
+                    kind: usesStill ? .episode : .tvShow,
+                    aspectOverride: usesStill ? 16 / 9 : PlaybillPosterLayout.posterAspect
+                )
+                .frame(width: usesStill ? 84 : 40, height: usesStill ? 47 : 60)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .opacity(watched ? 0.72 : 1)
+                .allowsHitTesting(false)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(format: "S%02dE%02d", season, episode.episodeNumber))
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+
                     Text(episode.name)
-                        .font(KinemaType.label)
-                        .foregroundStyle(KinemaTheme.paper.opacity(watched ? 0.55 : 1))
+                        .font(KinemaType.labelStrong)
+                        .foregroundStyle(KinemaTheme.paper.opacity(watched ? 0.72 : 1))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    if case .upcoming(let airDate) = availability {
-                        Text("Airs \(airDate.formatted(date: .abbreviated, time: .omitted))")
-                            .font(KinemaType.microStrong)
-                            .foregroundStyle(KinemaTheme.brass)
-                    } else if availability == .unscheduled {
-                        Text("Announced · air date TBA")
-                            .font(KinemaType.microStrong)
-                            .foregroundStyle(KinemaTheme.secondaryText)
-                    } else if let airDate = episode.airDate {
-                        Text(airDate, style: .date)
-                            .font(KinemaType.micro)
-                            .foregroundStyle(KinemaTheme.secondaryText.opacity(watched ? 0.45 : 0.75))
-                    }
-                    if watched, let latestWatch {
-                        Text("Watched \(latestWatch.watchedAt.formatted(date: .abbreviated, time: .shortened))")
-                            .font(KinemaType.microStrong)
-                            .foregroundStyle(KinemaTheme.accent.opacity(0.82))
+
+                    HStack(spacing: 6) {
+                        if case .upcoming(let airDate) = availability {
+                            Text("Airs \(airDate.formatted(date: .abbreviated, time: .omitted))")
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.brass)
+                        } else if availability == .unscheduled {
+                            Text("Air date TBA")
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                        } else if watched, let latestWatch {
+                            Text("Watched \(latestWatch.watchedAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                        } else if let airDate = episode.airDate {
+                            Text(airDate, style: .date)
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                        }
                     }
                 }
-
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if hasLocalMedia {
                     PlaybillTimelineIconButton(
@@ -1041,27 +1214,27 @@ struct PlaybillShowDetailView: View {
                     PlaybillRepeatBadge(count: repeatCount, scale: .row)
                 }
 
-                if watched {
-                    Button {
-                        episodeHistoryRequest = PlaybillEpisodeHistoryRequest(entry: entry, startAdding: false)
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .foregroundStyle(KinemaTheme.secondaryText)
-                            .frame(width: 36, height: 36)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("View watch history")
-                } else {
-                    Image(systemName: canMark ? "circle" : "calendar.badge.clock")
-                        .foregroundStyle(canMark ? KinemaTheme.secondaryText.opacity(0.35) : KinemaTheme.brass.opacity(0.8))
-                        .frame(width: 36, height: 36)
-                }
+                Image(systemName: watched ? "checkmark.circle.fill" : (canMark ? "circle" : "calendar.badge.clock"))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(
+                        watched ? KinemaTheme.accent
+                        : (canMark ? KinemaTheme.secondaryText.opacity(0.35) : KinemaTheme.brass.opacity(0.8))
+                    )
+                    .frame(width: 28, height: 36)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 10)
+            .background(
+                (watched ? KinemaTheme.cardBackground.opacity(0.55) : KinemaTheme.cardBackground),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(watched ? 0.4 : 0.65), lineWidth: 0.6)
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlaybillCardPressStyle())
         .id("\(episodeID):history:\(watchHistoryRevision)")
         .accessibilityHint(watched ? "View watch history" : (canMark ? "Mark episode watched" : "This episode has not aired yet"))
         .contextMenu {
@@ -1093,52 +1266,94 @@ struct PlaybillShowDetailView: View {
 
     @ViewBuilder
     private var actionsBlock: some View {
-        if let next = summary?.nextEpisode,
-           PlaybillLibraryResolver.hasLinkedMedia(for: next.id) {
-            Button {
-                playShowEntry(next, viewModel: viewModel)
-                dismiss()
-            } label: {
-                Label(KinemaCopy.playbillPlayInKinema, systemImage: "play.fill")
-                    .font(KinemaType.controlLabel)
-                    .frame(maxWidth: .infinity)
+        VStack(spacing: 8) {
+            if let next = summary?.nextEpisode,
+               PlaybillLibraryResolver.hasLinkedMedia(for: next.id) {
+                Button {
+                    playShowEntry(next, viewModel: viewModel)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(KinemaTheme.accent)
+                            .frame(width: 36, height: 36)
+                            .background(KinemaTheme.accent.opacity(0.14), in: Circle())
+                        Text(KinemaCopy.playbillPlayInKinema)
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlaybillCardPressStyle())
             }
-            .buttonStyle(.borderedProminent)
-            .tint(KinemaTheme.accent)
-            .kinemaComposerButtonStyle()
-        }
 
-        if isTracked, !hasWatchedRecords {
-            Button(role: .destructive) {
-                confirmsStopTracking = true
-            } label: {
-                Text(KinemaCopy.playbillUntrackSeries)
-                    .font(KinemaType.controlLabel)
-                    .frame(maxWidth: .infinity)
+            if isTracked, !hasWatchedRecords {
+                Button(role: .destructive) {
+                    confirmsStopTracking = true
+                } label: {
+                    Text(KinemaCopy.playbillUntrackSeries)
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                        }
+                }
+                .buttonStyle(PlaybillCardPressStyle())
+            } else if hasWatchedRecords {
+                Button(role: .destructive) {
+                    confirmsSeriesRecordsRemoval = true
+                } label: {
+                    Text("Remove watch records for this series")
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                        }
+                }
+                .buttonStyle(PlaybillCardPressStyle())
+            } else {
+                Button {
+                    _ = PlaybillStore.trackShow(targetID: show.id)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(KinemaTheme.brass)
+                            .frame(width: 36, height: 36)
+                            .background(KinemaTheme.brass.opacity(0.14), in: Circle())
+                        Text(KinemaCopy.playbillTrackSeries)
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlaybillCardPressStyle())
             }
-            .buttonStyle(.bordered)
-            .kinemaComposerButtonStyle()
-        } else if hasWatchedRecords {
-            Button(role: .destructive) {
-                confirmsSeriesRecordsRemoval = true
-            } label: {
-                Text("Remove watch records for this series")
-                    .font(KinemaType.controlLabel)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .kinemaComposerButtonStyle()
-        } else {
-            Button {
-                _ = PlaybillStore.trackShow(targetID: show.id)
-            } label: {
-                Text(KinemaCopy.playbillTrackSeries)
-                    .font(KinemaType.controlLabel)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(KinemaTheme.accent)
-            .kinemaComposerButtonStyle()
         }
     }
 

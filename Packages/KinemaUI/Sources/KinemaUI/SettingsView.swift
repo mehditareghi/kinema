@@ -10,7 +10,7 @@ public struct SettingsView: View {
     private var preferences: PreferencesStore { PreferencesStore.shared }
     @State private var fontFamilies: [SubtitleFontOption] = []
     @State private var selectedCategory: SettingsCategory = .appearance
-    @State private var playbillAPIKey = PlaybillPreferencesStore.tmdbAPIKey
+    @State private var airAlertsEnabled = PlaybillPreferencesStore.episodeAirAlertsEnabled
     private let isStandalone: Bool
     private let initialSection: String?
 
@@ -413,12 +413,9 @@ public struct SettingsView: View {
         KinemaCard(title: KinemaCopy.playbillSettingsTitle, icon: "ticket.fill") {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(KinemaCopy.playbillTMDBKey)
+                    Text(KinemaCopy.playbillBacklotAccount)
                         .font(KinemaType.labelStrong)
-                    PlaybillTMDBKeyEntry(
-                        apiKey: $playbillAPIKey,
-                        saveTitle: KinemaCopy.save
-                    )
+                    BacklotSignInForm()
                 }
 
                 Divider()
@@ -451,6 +448,25 @@ public struct SettingsView: View {
                         set: { PlaybillPreferencesStore.scrobbleStreams = $0 }
                     )
                 )
+
+                #if os(iOS) || os(macOS)
+                SettingsToggleRow(
+                    title: KinemaCopy.playbillAirAlerts,
+                    subtitle: KinemaCopy.playbillAirAlertsSubtitle,
+                    isOn: Binding(
+                        get: { airAlertsEnabled },
+                        set: { enabled in
+                            airAlertsEnabled = enabled
+                            Task { @MainActor in
+                                let granted = await PlaybillAirAlertScheduler.setEnabled(enabled)
+                                if airAlertsEnabled != granted {
+                                    airAlertsEnabled = granted
+                                }
+                            }
+                        }
+                    )
+                )
+                #endif
             }
         }
     }

@@ -211,9 +211,26 @@ struct RecentLibraryView: View {
     }
 
     private func reload() {
-        entries = WatchProgressStore.recentEntries(limit: 50)
-        let urls = entries.compactMap(\.url)
-        ThumbnailPrefetcher.schedule(urls)
+        // Hide titles Playbill already marked watched (file store can still sit at ~98%).
+        let recent = WatchProgressStore.recentEntries(limit: 50)
+        var kept: [WatchProgressEntry] = []
+        for entry in recent {
+            guard let url = entry.url else { continue }
+            let watch = MediaWatchCoordinator.snapshot(for: url)
+            if watch.isWatched {
+                // Collapse the local ghost so it doesn't return next launch.
+                if !entry.isMostlyFinished {
+                    WatchProgressStore.markWatched(
+                        item: MediaItem(url: url, title: entry.title),
+                        duration: max(entry.duration, 1)
+                    )
+                }
+                continue
+            }
+            kept.append(entry)
+        }
+        entries = kept
+        ThumbnailPrefetcher.schedule(kept.compactMap(\.url))
     }
 
     private func playFrom(_ entry: WatchProgressEntry, audioOnly: Bool) {

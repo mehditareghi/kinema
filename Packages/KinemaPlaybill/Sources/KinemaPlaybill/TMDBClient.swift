@@ -18,6 +18,26 @@ public struct TMDBEpisodeSummary: Sendable {
     public let airDate: Date?
     public let runtimeMinutes: Int?
     public let stillPath: String?
+    public let voteAverage: Double?
+    public let voteCount: Int?
+
+    public init(
+        episodeNumber: Int,
+        name: String,
+        airDate: Date?,
+        runtimeMinutes: Int?,
+        stillPath: String?,
+        voteAverage: Double? = nil,
+        voteCount: Int? = nil
+    ) {
+        self.episodeNumber = episodeNumber
+        self.name = name
+        self.airDate = airDate
+        self.runtimeMinutes = runtimeMinutes
+        self.stillPath = stillPath
+        self.voteAverage = voteAverage
+        self.voteCount = voteCount
+    }
 }
 
 public enum TMDBClientError: Error, LocalizedError {
@@ -107,7 +127,9 @@ public enum TMDBClient {
                 name: episode["name"] as? String ?? "Episode \(number)",
                 airDate: dateFromString(episode["airDate"] as? String),
                 runtimeMinutes: episode["runtimeMinutes"] as? Int,
-                stillPath: episode["stillPath"] as? String
+                stillPath: episode["stillPath"] as? String,
+                voteAverage: doubleValue(episode["voteAverage"]),
+                voteCount: intValue(episode["voteCount"])
             )
         }
         .sorted { $0.episodeNumber < $1.episodeNumber }
@@ -141,6 +163,16 @@ public enum TMDBClient {
     public static func discoverHome(limit: Int = 12) async throws -> [PlaybillDiscoverSection] {
         let json = try await kinemaGET(
             "api/tmdb/discover-home/",
+            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        guard let sections = json["sections"] as? [[String: Any]] else { return [] }
+        return sections.compactMap(discoverSection(from:))
+    }
+
+    /// Personalized Discover rails blended on Backlot from the user's Playbill.
+    public static func personalizedDiscover(limit: Int = 12) async throws -> [PlaybillDiscoverSection] {
+        let json = try await kinemaGET(
+            "api/playbill/discover/",
             queryItems: [URLQueryItem(name: "limit", value: String(limit))]
         )
         guard let sections = json["sections"] as? [[String: Any]] else { return [] }
@@ -232,7 +264,9 @@ public enum TMDBClient {
             subtitle: item["subtitle"] as? String,
             year: item["year"] as? Int,
             overview: item["overview"] as? String,
-            posterPath: item["posterPath"] as? String
+            posterPath: item["posterPath"] as? String,
+            voteAverage: doubleValue(item["voteAverage"]),
+            voteCount: intValue(item["voteCount"])
         )
     }
 
@@ -283,8 +317,24 @@ public enum TMDBClient {
             totalEpisodeCount: json["totalEpisodeCount"] as? Int,
             lastAiredSeasonNumber: json["lastAiredSeasonNumber"] as? Int,
             lastAiredEpisodeNumber: json["lastAiredEpisodeNumber"] as? Int,
-            lastEpisodeAirDate: dateFromString(json["lastEpisodeAirDate"] as? String)
+            lastEpisodeAirDate: dateFromString(json["lastEpisodeAirDate"] as? String),
+            voteAverage: doubleValue(json["voteAverage"]),
+            voteCount: intValue(json["voteCount"])
         )
+    }
+
+    private static func doubleValue(_ value: Any?) -> Double? {
+        if let value = value as? Double { return value }
+        if let value = value as? Int { return Double(value) }
+        if let value = value as? NSNumber { return value.doubleValue }
+        return nil
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let value = value as? Int { return value }
+        if let value = value as? Double { return Int(value) }
+        if let value = value as? NSNumber { return value.intValue }
+        return nil
     }
 
     private static func dateFromString(_ value: String?) -> Date? {

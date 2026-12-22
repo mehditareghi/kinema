@@ -2155,9 +2155,10 @@ struct PlaybillDiscoverTab: View {
     @State private var query = ""
     @State private var results: [PlaybillSearchResult] = []
     @State private var chartSections: [PlaybillDiscoverSection] = []
-    @State private var becauseYouWatched: PlaybillDiscoverSection?
+    @State private var personalizedSections: [PlaybillDiscoverSection] = []
     @State private var isSearching = false
     @State private var isLoadingCharts = false
+    @State private var isLoadingPersonalized = false
     @State private var errorMessage: String?
     @State private var selectedResult: PlaybillSearchResult?
     @State private var watchedAt = Date()
@@ -2225,7 +2226,7 @@ struct PlaybillDiscoverTab: View {
                     Task { @MainActor in
                         invalidateLibraryState()
                         if !isQueryActive {
-                            await loadBecauseYouWatched()
+                            await loadPersonalized()
                         }
                     }
                 default:
@@ -2326,18 +2327,18 @@ struct PlaybillDiscoverTab: View {
 
     @ViewBuilder
     private var discoverRails: some View {
-        if isLoadingCharts, chartSections.isEmpty, becauseYouWatched == nil {
+        if (isLoadingCharts || isLoadingPersonalized), chartSections.isEmpty, personalizedSections.isEmpty {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Loading charts…")
+                Text("Loading Discover…")
                     .font(KinemaType.metadata)
                     .foregroundStyle(KinemaTheme.secondaryText)
             }
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
         }
 
-        if let becauseYouWatched, !becauseYouWatched.items.isEmpty {
-            discoverRail(becauseYouWatched)
+        ForEach(personalizedSections.filter { !$0.items.isEmpty }) { section in
+            discoverRail(section)
         }
 
         ForEach(chartSections.filter { !$0.items.isEmpty }) { section in
@@ -2412,10 +2413,18 @@ struct PlaybillDiscoverTab: View {
                 .lineLimit(2)
                 .frame(width: 96, alignment: .leading)
 
-            if let year = result.year {
-                Text(String(year))
-                    .font(KinemaType.micro)
-                    .foregroundStyle(KinemaTheme.secondaryText)
+            if result.year != nil || (result.voteAverage ?? 0) > 0 {
+                HStack(spacing: 4) {
+                    if let year = result.year {
+                        Text(String(year))
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    if let rating = result.voteAverage, rating > 0 {
+                        Text(String(format: "★ %.1f", rating))
+                            .foregroundStyle(KinemaTheme.brass)
+                    }
+                }
+                .font(KinemaType.micro)
             }
         }
         .frame(width: 96, alignment: .topLeading)
@@ -2465,7 +2474,9 @@ struct PlaybillDiscoverTab: View {
         case "trendingTV", "trendingMovies": return "chart.line.uptrend.xyaxis"
         case "popularTV", "popularMovies": return "flame"
         case "topRatedTV": return "star.fill"
-        case let id where id.hasPrefix("because"): return "sparkles"
+        case "forYou": return "sparkles"
+        case "watchlistForYou": return "bookmark.fill"
+        case let id where id.hasPrefix("genre-"): return "square.grid.2x2.fill"
         default: return "sparkles"
         }
     }
@@ -2496,10 +2507,14 @@ struct PlaybillDiscoverTab: View {
     private func loadDiscoverRails() async {
         guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else { return }
         if chartSections.isEmpty { isLoadingCharts = true }
-        defer { isLoadingCharts = false }
+        if personalizedSections.isEmpty { isLoadingPersonalized = true }
+        defer {
+            isLoadingCharts = false
+            isLoadingPersonalized = false
+        }
         async let chartsTask: Void = loadCharts()
-        async let becauseTask: Void = loadBecauseYouWatched()
-        _ = await (chartsTask, becauseTask)
+        async let personalizedTask: Void = loadPersonalized()
+        _ = await (chartsTask, personalizedTask)
     }
 
     private func loadCharts() async {
@@ -2514,56 +2529,18 @@ struct PlaybillDiscoverTab: View {
         }
     }
 
-    private func loadBecauseYouWatched() async {
+    private func loadPersonalized() async {
         guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else {
-            becauseYouWatched = nil
-            return
-        }
-        guard let seed = recommendationSeed() else {
-            becauseYouWatched = nil
+            personalizedSections = []
             return
         }
         do {
-            let items = try await TMDBClient.recommendations(
-                kind: seed.kind,
-                tmdbID: seed.tmdbID,
-                limit: 12
-            )
+            let sections = try await TMDBClient.personalizedDiscover(limit: 12)
             guard !Task.isCancelled else { return }
-            let filtered = items.filter { PlaybillStore.entry(for: $0.id) == nil }
-            becauseYouWatched = PlaybillDiscoverSection(
-                id: "because-\(seed.tmdbID)",
-                title: "Because you watched \(seed.title)",
-                subtitle: "TMDB recommendations",
-                items: filtered.isEmpty ? items : filtered
-            )
+            personalizedSections = sections.filter { !$0.items.isEmpty }
         } catch {
-            // Charts can stand alone if recommendations fail.
+            // Charts remain available if personalization fails.
         }
-    }
-
-    private func recommendationSeed() -> (kind: PlaybillMediaKind, tmdbID: Int, title: String)? {
-        let diary = PlaybillStore.diaryItems(limit: 40)
-        var seen = Set<String>()
-        for item in diary {
-            let entry = item.entry
-            let seedEntry: CatalogEntry?
-            if entry.kind == .episode, let parent = entry.parentShowID {
-                seedEntry = PlaybillStore.entry(for: parent)
-            } else if entry.kind == .tvShow || entry.kind == .movie {
-                seedEntry = entry
-            } else {
-                seedEntry = nil
-            }
-            guard let seed = seedEntry, !seen.contains(seed.id) else { continue }
-            seen.insert(seed.id)
-            return (seed.kind, seed.tmdbID, seed.title)
-        }
-        if let tracked = PlaybillStore.trackedShows().first(where: { $0.status == .watching }),
-           let show = PlaybillStore.entry(for: tracked.targetID) {
-            return (.tvShow, show.tmdbID, show.title)
-        }
-        return nil
     }
 
     private func runSearch(immediate: Bool) {
@@ -2615,7 +2592,9 @@ struct PlaybillDiscoverTab: View {
             subtitle: result.subtitle,
             year: result.year,
             overview: result.overview,
-            posterPath: result.posterPath
+            posterPath: result.posterPath,
+            voteAverage: result.voteAverage,
+            voteCount: result.voteCount
         )
         return entry.kind == .tvShow ? .show(entry) : .title(entry, nil)
     }
@@ -2648,10 +2627,18 @@ struct PlaybillSearchRow: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
-                if let year = result.year {
-                    Text(String(year))
-                        .font(KinemaType.micro)
-                        .foregroundStyle(KinemaTheme.secondaryText)
+                if result.year != nil || (result.voteAverage ?? 0) > 0 {
+                    HStack(spacing: 4) {
+                        if let year = result.year {
+                            Text(String(year))
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                        }
+                        if let rating = result.voteAverage, rating > 0 {
+                            Text(String(format: "★ %.1f", rating))
+                                .foregroundStyle(KinemaTheme.brass)
+                        }
+                    }
+                    .font(KinemaType.micro)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2741,10 +2728,18 @@ struct PlaybillAddSheet: View {
                                 .font(KinemaType.labelStrong)
                                 .foregroundStyle(KinemaTheme.paper)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if let year = result.year {
-                                Text(String(year))
-                                    .font(KinemaType.micro)
-                                    .foregroundStyle(KinemaTheme.secondaryText)
+                            if result.year != nil || (result.voteAverage ?? 0) > 0 {
+                                HStack(spacing: 4) {
+                                    if let year = result.year {
+                                        Text(String(year))
+                                            .foregroundStyle(KinemaTheme.secondaryText)
+                                    }
+                                    if let rating = result.voteAverage, rating > 0 {
+                                        Text(String(format: "★ %.1f", rating))
+                                            .foregroundStyle(KinemaTheme.brass)
+                                    }
+                                }
+                                .font(KinemaType.micro)
                             }
                             if let overview = result.overview, !overview.isEmpty {
                                 Text(overview)
@@ -3001,7 +2996,9 @@ struct PlaybillAddSheet: View {
             subtitle: result.subtitle,
             year: result.year,
             overview: result.overview,
-            posterPath: result.posterPath
+            posterPath: result.posterPath,
+            voteAverage: result.voteAverage,
+            voteCount: result.voteCount
         )
     }
 

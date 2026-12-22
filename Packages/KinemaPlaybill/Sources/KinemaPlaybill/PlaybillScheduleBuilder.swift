@@ -210,7 +210,9 @@ public enum PlaybillScheduleBuilder {
             seasonNumber: season,
             episodeNumber: episode.episodeNumber,
             episodeAirDate: episode.airDate,
-            cachedAt: Date()
+            cachedAt: Date(),
+            voteAverage: episode.voteAverage,
+            voteCount: episode.voteCount
         )
     }
 }

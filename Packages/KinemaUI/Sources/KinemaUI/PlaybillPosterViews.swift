@@ -90,7 +90,7 @@ struct PlaybillPosterCard: View {
                         .foregroundStyle(accent)
                         .lineLimit(1)
                 } else if let year = entry.year {
-                    Text("\(mediaLabel) · \(year)")
+                    Text(metaText(year: year))
                         .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
                         .lineLimit(1)
@@ -108,6 +108,14 @@ struct PlaybillPosterCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func metaText(year: Int) -> String {
+        var parts = ["\(mediaLabel) · \(year)"]
+        if let rating = entry.voteAverage, rating > 0 {
+            parts.append(String(format: "★ %.1f", rating))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func progressStrip(_ fraction: Double) -> some View {
@@ -303,28 +311,31 @@ struct PlaybillTitleDetailView: View {
     @State private var confirmsTitleRecordsRemoval = false
     @State private var isAddingWatchDate = false
     @State private var newWatchedAt = Date()
+    @State private var refreshedEntry: CatalogEntry?
+
+    private var entry: CatalogEntry { refreshedEntry ?? item.entry }
 
     private var hasLocalMedia: Bool { !localMedia.isEmpty }
     private var hasPartialProgress: Bool { titleProgress?.hasPartialResume == true }
-    private var earliestWatchDate: Date { item.entry.episodeAirDate ?? .distantPast }
-    private var usesEpisodeStill: Bool { item.entry.kind == .episode }
+    private var earliestWatchDate: Date { entry.episodeAirDate ?? .distantPast }
+    private var usesEpisodeStill: Bool { entry.kind == .episode }
     private var headerPosterSize: CGSize {
         usesEpisodeStill
             ? CGSize(width: 84, height: 47)
             : CGSize(width: 40, height: 60)
     }
     private var repeatCount: Int {
-        if item.entry.kind == .episode,
-           let showTargetID = item.entry.parentShowID,
-           let season = item.entry.seasonNumber,
-           let episode = item.entry.episodeNumber {
+        if entry.kind == .episode,
+           let showTargetID = entry.parentShowID,
+           let season = entry.seasonNumber,
+           let episode = entry.episodeNumber {
             return PlaybillStore.episodeRepeatWatchCount(
                 showTargetID: showTargetID,
                 season: season,
                 episode: episode
             )
         }
-        return PlaybillStore.repeatWatchCount(for: item.entry.id)
+        return PlaybillStore.repeatWatchCount(for: entry.id)
     }
 
     var body: some View {
@@ -554,6 +565,9 @@ struct PlaybillTitleDetailView: View {
                 }
             }
         }
+        .task(id: item.entry.id) {
+            await refreshEntryIfNeeded()
+        }
         .onDisappear {
             if let playbillToken {
                 EventBus.shared.unsubscribe(playbillToken)
@@ -616,7 +630,7 @@ struct PlaybillTitleDetailView: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Add") {
                             _ = PlaybillStore.logWatch(
-                                targetID: item.entry.id,
+                                targetID: entry.id,
                                 watchedAt: newWatchedAt,
                                 source: .manual
                             )
@@ -635,35 +649,38 @@ struct PlaybillTitleDetailView: View {
     private var titleHeader: some View {
         HStack(alignment: .top, spacing: 12) {
             PlaybillPosterThumb(
-                path: item.entry.posterPath ?? item.entry.backdropPath,
-                kind: usesEpisodeStill ? .episode : item.entry.kind,
+                path: entry.posterPath ?? entry.backdropPath,
+                kind: usesEpisodeStill ? .episode : entry.kind,
                 aspectOverride: usesEpisodeStill ? 16 / 9 : PlaybillPosterLayout.posterAspect
             )
             .frame(width: headerPosterSize.width, height: headerPosterSize.height)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.entry.kind == .episode ? (item.entry.subtitle ?? item.entry.title) : item.entry.title)
+                Text(entry.kind == .episode ? (entry.subtitle ?? entry.title) : entry.title)
                     .font(KinemaType.labelStrong)
                     .foregroundStyle(KinemaTheme.paper)
                     .fixedSize(horizontal: false, vertical: true)
-                if item.entry.kind == .episode,
-                   let season = item.entry.seasonNumber,
-                   let episode = item.entry.episodeNumber {
+                if entry.kind == .episode,
+                   let season = entry.seasonNumber,
+                   let episode = entry.episodeNumber {
                     Text(String(format: "S%02dE%02d", season, episode))
                         .font(KinemaType.microStrong)
                         .foregroundStyle(KinemaTheme.secondaryText)
                 }
                 HStack(spacing: 6) {
-                    brassChip("\(PlaybillStore.watchCount(for: item.entry.id)) watches")
+                    brassChip("\(PlaybillStore.watchCount(for: entry.id)) watches")
                     if repeatCount > 1 {
                         PlaybillRepeatBadge(count: repeatCount)
                     }
-                    if let runtime = item.entry.runtimeMinutes {
+                    if let runtime = entry.runtimeMinutes {
                         brassChip("\(runtime) min")
                     }
+                    if let rating = entry.voteAverage, rating > 0 {
+                        brassChip(String(format: "★ %.1f", rating))
+                    }
                 }
-                if let overview = item.entry.overview, !overview.isEmpty {
+                if let overview = entry.overview, !overview.isEmpty {
                     Text(overview)
                         .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
@@ -683,19 +700,48 @@ struct PlaybillTitleDetailView: View {
             .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
     }
 
+    private func refreshEntryIfNeeded() async {
+        guard (refreshedEntry ?? item.entry).voteAverage == nil,
+              item.entry.tmdbID > 0,
+              PlaybillPreferencesStore.isConfigured else { return }
+        let current = entry
+        switch current.kind {
+        case .movie:
+            if let fetched = try? await TMDBClient.fetchMovie(id: current.tmdbID) {
+                _ = PlaybillStore.upsertCatalog(fetched)
+                refreshedEntry = PlaybillStore.entry(for: current.id) ?? fetched
+            }
+        case .tvShow:
+            if let fetched = try? await TMDBClient.fetchTVShow(id: current.tmdbID) {
+                _ = PlaybillStore.upsertCatalog(fetched)
+                refreshedEntry = PlaybillStore.entry(for: current.id) ?? fetched
+            }
+        case .episode:
+            guard let season = current.seasonNumber,
+                  let episode = current.episodeNumber,
+                  let fetched = try? await TMDBClient.fetchEpisode(
+                      showID: current.tmdbID,
+                      season: season,
+                      episode: episode
+                  ) else { return }
+            _ = PlaybillStore.upsertCatalog(fetched)
+            refreshedEntry = PlaybillStore.entry(for: current.id) ?? fetched
+        }
+    }
+
     private func reloadDetail() {
-        history = PlaybillStore.activities(for: item.entry.id)
-        titleProgress = PlaybillStore.playbackProgress(for: item.entry.id)
-        localMedia = PlaybillLibraryResolver.localMedia(for: item.entry.id)
+        history = PlaybillStore.activities(for: entry.id)
+        titleProgress = PlaybillStore.playbackProgress(for: entry.id)
+        localMedia = PlaybillLibraryResolver.localMedia(for: entry.id)
     }
 
     private func playInKinema() {
-        guard let media = PlaybillLibraryResolver.preferredPlayMedia(for: item.entry.id) else {
+        guard let media = PlaybillLibraryResolver.preferredPlayMedia(for: entry.id) else {
             viewModel.showOSD(KinemaCopy.playbillNoLocalFile)
             return
         }
         guard !viewModel.isOpeningMedia else { return }
-        MediaWatchCoordinator.applyPlaybillProgress(to: media.url, targetID: item.entry.id)
+        MediaWatchCoordinator.applyPlaybillProgress(to: media.url, targetID: entry.id)
         let selected = MediaItem(url: media.url, title: media.title)
         Task {
             await viewModel.openItems([selected], startingAt: selected, audioOnly: false)
@@ -704,7 +750,7 @@ struct PlaybillTitleDetailView: View {
     }
 
     private func reloadHistory() {
-        history = PlaybillStore.activities(for: item.entry.id)
+        history = PlaybillStore.activities(for: entry.id)
     }
 
     private func commitRemoveActivity() {
@@ -718,7 +764,7 @@ struct PlaybillTitleDetailView: View {
 
     private func commitRemoveTitleRecords() {
         confirmsTitleRecordsRemoval = false
-        if let snapshot = PlaybillStore.removeWatchRecords(for: item.entry.id) {
+        if let snapshot = PlaybillStore.removeWatchRecords(for: entry.id) {
             showUndoToast("Removed watch records", snapshot: snapshot)
         }
         reloadDetail()
@@ -757,7 +803,9 @@ struct PlaybillShowDetailView: View {
     @State private var confirmsSeriesRecordsRemoval = false
     @State private var confirmsStopTracking = false
     @State private var episodeHistoryRequest: PlaybillEpisodeHistoryRequest?
+    @State private var refreshedShow: CatalogEntry?
 
+    private var displayShow: CatalogEntry { refreshedShow ?? show }
     private var isTracked: Bool { PlaybillStore.isTracked(targetID: show.id) }
     private var hasWatchedRecords: Bool { !watchedEpisodeIDs.isEmpty }
 
@@ -947,7 +995,7 @@ struct PlaybillShowDetailView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             PlaybillPosterThumb(
-                path: show.posterPath,
+                path: displayShow.posterPath,
                 kind: .tvShow,
                 aspectOverride: PlaybillPosterLayout.posterAspect
             )
@@ -955,16 +1003,23 @@ struct PlaybillShowDetailView: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(show.title)
+                Text(displayShow.title)
                     .font(KinemaType.labelStrong)
                     .foregroundStyle(KinemaTheme.paper)
                     .fixedSize(horizontal: false, vertical: true)
-                if let year = show.year {
-                    Text(String(year))
-                        .font(KinemaType.microStrong)
-                        .foregroundStyle(KinemaTheme.secondaryText)
+                HStack(spacing: 6) {
+                    if let year = displayShow.year {
+                        Text(String(year))
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    if let rating = displayShow.voteAverage, rating > 0 {
+                        Text(String(format: "★ %.1f", rating))
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.brass)
+                    }
                 }
-                if let overview = show.overview, !overview.isEmpty {
+                if let overview = displayShow.overview, !overview.isEmpty {
                     Text(overview)
                         .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
@@ -1166,9 +1221,16 @@ struct PlaybillShowDetailView: View {
                 .allowsHitTesting(false)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(String(format: "S%02dE%02d", season, episode.episodeNumber))
-                        .font(KinemaType.microStrong)
-                        .foregroundStyle(KinemaTheme.secondaryText)
+                    HStack(spacing: 6) {
+                        Text(String(format: "S%02dE%02d", season, episode.episodeNumber))
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                        if let rating = episode.voteAverage, rating > 0 {
+                            Text(String(format: "★ %.1f", rating))
+                                .font(KinemaType.microStrong)
+                                .foregroundStyle(KinemaTheme.brass)
+                        }
+                    }
 
                     Text(episode.name)
                         .font(KinemaType.labelStrong)
@@ -1359,6 +1421,11 @@ struct PlaybillShowDetailView: View {
 
     private func loadInitial() async {
         isLoading = true
+        if show.voteAverage == nil, show.tmdbID > 0, PlaybillPreferencesStore.isConfigured,
+           let fetched = try? await TMDBClient.fetchTVShow(id: show.tmdbID) {
+            _ = PlaybillStore.upsertCatalog(fetched)
+            refreshedShow = PlaybillStore.entry(for: show.id) ?? fetched
+        }
         _ = await PlaybillShowProgress.reconcileTrackingState(for: show.id, allowNetwork: true)
         let fetchedSummary = await PlaybillShowProgress.progressSummary(for: show.id, allowNetwork: true)
         let fetchedSeasons = await PlaybillShowProgress.seasonRows(for: show.id)
@@ -1463,7 +1530,9 @@ struct PlaybillShowDetailView: View {
             runtimeMinutes: episode.runtimeMinutes,
             seasonNumber: season,
             episodeNumber: episode.episodeNumber,
-            episodeAirDate: episode.airDate
+            episodeAirDate: episode.airDate,
+            voteAverage: episode.voteAverage,
+            voteCount: episode.voteCount
         )
     }
 

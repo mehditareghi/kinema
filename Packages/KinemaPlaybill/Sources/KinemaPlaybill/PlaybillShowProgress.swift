@@ -633,18 +633,26 @@ public enum PlaybillShowProgress {
                         name: $0.name,
                         airDate: $0.airDate,
                         runtimeMinutes: $0.runtimeMinutes,
-                        stillPath: $0.stillPath
+                        stillPath: $0.stillPath,
+                        voteAverage: $0.voteAverage,
+                        voteCount: $0.voteCount
                     )
                 }
             }
-            return episodeCache[key]
+            let hasRatings = episodeCache[key]?.contains(where: { $0.voteAverage != nil }) == true
+            if hasRatings || !allowNetwork || !PlaybillPreferencesStore.isConfigured {
+                return episodeCache[key]
+            }
         }
 
         if let cached = episodeCache[key],
            let seasonSummary = seasonCache[showID]?.first(where: { $0.seasonNumber == season }),
            seasonSummary.episodeCount > 0,
            cached.count >= seasonSummary.episodeCount {
-            return cached
+            let hasRatings = cached.contains(where: { $0.voteAverage != nil })
+            if hasRatings || !allowNetwork || !PlaybillPreferencesStore.isConfigured {
+                return cached
+            }
         }
 
         // Incomplete cache is fine when network is disallowed (list open path).
@@ -739,7 +747,9 @@ public enum PlaybillShowProgress {
                         name: $0.name,
                         airDate: $0.airDate,
                         runtimeMinutes: $0.runtimeMinutes,
-                        stillPath: $0.stillPath
+                        stillPath: $0.stillPath,
+                        voteAverage: $0.voteAverage,
+                        voteCount: $0.voteCount
                     )
                 }
             }
@@ -778,7 +788,9 @@ public enum PlaybillShowProgress {
                     name: entry.subtitle ?? "Episode \(number)",
                     airDate: nil,
                     runtimeMinutes: entry.runtimeMinutes,
-                    stillPath: entry.posterPath ?? entry.backdropPath
+                    stillPath: entry.posterPath ?? entry.backdropPath,
+                    voteAverage: entry.voteAverage,
+                    voteCount: entry.voteCount
                 )
             }.sorted { $0.episodeNumber < $1.episodeNumber }
             return TMDBSeasonSummary(
@@ -825,7 +837,9 @@ public enum PlaybillShowProgress {
                         name: $0.name,
                         airDate: $0.airDate,
                         runtimeMinutes: $0.runtimeMinutes,
-                        stillPath: $0.stillPath
+                        stillPath: $0.stillPath,
+                        voteAverage: $0.voteAverage,
+                        voteCount: $0.voteCount
                     )
                 }
             )
@@ -858,7 +872,9 @@ public enum PlaybillShowProgress {
             seasonNumber: season,
             episodeNumber: episode.episodeNumber,
             episodeAirDate: episode.airDate,
-            cachedAt: Date()
+            cachedAt: Date(),
+            voteAverage: episode.voteAverage,
+            voteCount: episode.voteCount
         )
     }
 

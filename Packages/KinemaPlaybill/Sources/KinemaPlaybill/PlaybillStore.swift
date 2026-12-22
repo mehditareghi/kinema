@@ -770,6 +770,8 @@ public enum PlaybillStore {
         merged.backdropPath = incoming.backdropPath ?? existing.backdropPath
         merged.genres = incoming.genres.isEmpty ? existing.genres : incoming.genres
         merged.runtimeMinutes = incoming.runtimeMinutes ?? existing.runtimeMinutes
+        merged.voteAverage = incoming.voteAverage ?? existing.voteAverage
+        merged.voteCount = incoming.voteCount ?? existing.voteCount
         merged.seasonNumber = incoming.seasonNumber ?? existing.seasonNumber
         merged.episodeNumber = incoming.episodeNumber ?? existing.episodeNumber
         merged.episodeAirDate = incoming.episodeAirDate ?? existing.episodeAirDate

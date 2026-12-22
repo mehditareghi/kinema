@@ -68,6 +68,9 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
     /// repair distinguish an actively returning show from a years-old stale
     /// "Returning Series" flag.
     public var lastEpisodeAirDate: Date? = nil
+    /// TMDB user rating (0–10) and vote count when exposed by TMDB.
+    public var voteAverage: Double? = nil
+    public var voteCount: Int? = nil
     /// Present on remote sync payloads for soft-deleted rows.
     public var deletedAt: Date? = nil
 
@@ -94,7 +97,9 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
         totalEpisodeCount: Int? = nil,
         lastAiredSeasonNumber: Int? = nil,
         lastAiredEpisodeNumber: Int? = nil,
-        lastEpisodeAirDate: Date? = nil
+        lastEpisodeAirDate: Date? = nil,
+        voteAverage: Double? = nil,
+        voteCount: Int? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -119,6 +124,8 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
         self.lastAiredSeasonNumber = lastAiredSeasonNumber
         self.lastAiredEpisodeNumber = lastAiredEpisodeNumber
         self.lastEpisodeAirDate = lastEpisodeAirDate
+        self.voteAverage = voteAverage
+        self.voteCount = voteCount
     }
 
     public var displayTitle: String {
@@ -151,7 +158,7 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
         case posterPath, backdropPath, genres, runtimeMinutes, seasonNumber, episodeNumber
         case episodeAirDate, cachedAt, seriesStatus, seriesInProduction, nextEpisodeAirDate
         case totalEpisodeCount, lastAiredSeasonNumber, lastAiredEpisodeNumber, lastEpisodeAirDate
-        case deletedAt
+        case voteAverage, voteCount, deletedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -180,6 +187,8 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
         lastAiredSeasonNumber = try c.decodeIfPresent(Int.self, forKey: .lastAiredSeasonNumber)
         lastAiredEpisodeNumber = try c.decodeIfPresent(Int.self, forKey: .lastAiredEpisodeNumber)
         lastEpisodeAirDate = try c.decodeIfPresent(Date.self, forKey: .lastEpisodeAirDate)
+        voteAverage = try c.decodeIfPresent(Double.self, forKey: .voteAverage)
+        voteCount = try c.decodeIfPresent(Int.self, forKey: .voteCount)
         deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
     }
 }
@@ -372,6 +381,8 @@ public struct PlaybillCachedEpisode: Codable, Sendable, Equatable, Identifiable 
     public var airDate: Date?
     public var runtimeMinutes: Int?
     public var stillPath: String?
+    public var voteAverage: Double? = nil
+    public var voteCount: Int? = nil
 
     public var id: Int { episodeNumber }
 
@@ -380,13 +391,17 @@ public struct PlaybillCachedEpisode: Codable, Sendable, Equatable, Identifiable 
         name: String,
         airDate: Date?,
         runtimeMinutes: Int?,
-        stillPath: String?
+        stillPath: String?,
+        voteAverage: Double? = nil,
+        voteCount: Int? = nil
     ) {
         self.episodeNumber = episodeNumber
         self.name = name
         self.airDate = airDate
         self.runtimeMinutes = runtimeMinutes
         self.stillPath = stillPath
+        self.voteAverage = voteAverage
+        self.voteCount = voteCount
     }
 }
 
@@ -552,6 +567,8 @@ public struct PlaybillSearchResult: Identifiable, Sendable, Hashable {
     public var year: Int?
     public var overview: String?
     public var posterPath: String?
+    public var voteAverage: Double? = nil
+    public var voteCount: Int? = nil
 }
 
 public struct PlaybillDiscoverSection: Identifiable, Sendable, Equatable {

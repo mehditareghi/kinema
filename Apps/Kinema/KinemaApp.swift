@@ -12,6 +12,7 @@ struct KinemaApp: App {
     @State private var viewModel = PlayerViewModel()
     @State private var airAlertBusToken: UUID?
     @State private var airAlertRefreshTask: Task<Void, Never>?
+    @State private var widgetRefreshTask: Task<Void, Never>?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.scenePhase) private var scenePhase
 
@@ -37,13 +38,21 @@ struct KinemaApp: App {
                             BacklotPlaybillSync.syncInBackground()
                         }
                         await PlaybillAirAlertScheduler.refresh()
+                    }
+                    Task { @MainActor in
                         await PlaybillWidgetSnapshotPublisher.publish()
                     }
                     Task { await PluginRegistry.shared.activateAll(for: viewModel.session) }
                     if airAlertBusToken == nil {
                         airAlertBusToken = EventBus.shared.subscribe { event in
-                            if case .playbillUpdated = event {
+                            switch event {
+                            case .playbillUpdated:
                                 scheduleAirAlertRefresh()
+                                scheduleWidgetRefresh()
+                            case .playbillSynced:
+                                scheduleWidgetRefresh()
+                            default:
+                                break
                             }
                         }
                     }
@@ -54,8 +63,8 @@ struct KinemaApp: App {
                             LibraryRootStore.shared.handleAppBecameActive()
                             WiFiSharingServer.shared.refreshAddress()
                             await PlaybillAirAlertScheduler.refresh()
-                            await PlaybillWidgetSnapshotPublisher.publish()
                         }
+                        scheduleWidgetRefresh(immediate: true)
                     }
                 }
         }
@@ -144,6 +153,17 @@ struct KinemaApp: App {
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard !Task.isCancelled else { return }
             await PlaybillAirAlertScheduler.refresh()
+        }
+    }
+
+    private func scheduleWidgetRefresh(immediate: Bool = false) {
+        widgetRefreshTask?.cancel()
+        widgetRefreshTask = Task { @MainActor in
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            await PlaybillWidgetSnapshotPublisher.publish()
         }
     }
 

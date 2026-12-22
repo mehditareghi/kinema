@@ -339,226 +339,209 @@ public enum KinemaPlaybillSync {
             || !pendingResolutionIDs.isEmpty || !pendingDeletedResolutionIDs.isEmpty
     }
 
-    private static func markChanged(
-        _ id: String,
-        changed: inout Set<String>,
-        deletes: inout Set<String>,
-        changedKey: String,
-        deleteKey: String
-    ) {
+    private enum QueueResource {
+        case activity
+        case catalog
+        case tracked
+        case resume
+        case lists
+        case listItems
+        case memories
+        case snapshots
+        case mediaLinks
+        case pendingResolution
+    }
+
+    private static func markChanged(_ id: String, resource: QueueResource) {
         guard KinemaAuthStore.isSignedIn else { return }
         loadPersistedQueues()
-        deletes.remove(id)
-        persistStrings(deletes, key: deleteKey)
-        changed.insert(id)
-        persistStrings(changed, key: changedKey)
+        switch resource {
+        case .activity:
+            pendingDeletedActivityIDs.remove(id)
+            persistStrings(pendingDeletedActivityIDs, key: activityDeletesKey)
+            pendingActivityIDs.insert(id)
+            persistStrings(pendingActivityIDs, key: activityUpsertsKey)
+        case .catalog:
+            pendingDeletedCatalogIDs.remove(id)
+            persistStrings(pendingDeletedCatalogIDs, key: catalogDeletesKey)
+            pendingCatalogIDs.insert(id)
+            persistStrings(pendingCatalogIDs, key: catalogUpsertsKey)
+        case .tracked:
+            pendingDeletedTrackedIDs.remove(id)
+            persistStrings(pendingDeletedTrackedIDs, key: trackedDeletesKey)
+            pendingTrackedIDs.insert(id)
+            persistStrings(pendingTrackedIDs, key: trackedUpsertsKey)
+        case .resume:
+            pendingResumeDeleteKeys.remove(id)
+            persistStrings(pendingResumeDeleteKeys, key: resumeDeletesKey)
+            pendingResumeKeys.insert(id)
+            persistStrings(pendingResumeKeys, key: resumeUpsertsKey)
+        case .lists:
+            pendingDeletedListIDs.remove(id)
+            persistStrings(pendingDeletedListIDs, key: listsDeletesKey)
+            pendingListIDs.insert(id)
+            persistStrings(pendingListIDs, key: listsUpsertsKey)
+        case .listItems:
+            pendingDeletedListItemIDs.remove(id)
+            persistStrings(pendingDeletedListItemIDs, key: listItemsDeletesKey)
+            pendingListItemIDs.insert(id)
+            persistStrings(pendingListItemIDs, key: listItemsUpsertsKey)
+        case .memories:
+            pendingDeletedMemoryKeys.remove(id)
+            persistStrings(pendingDeletedMemoryKeys, key: memoriesDeletesKey)
+            pendingMemoryKeys.insert(id)
+            persistStrings(pendingMemoryKeys, key: memoriesUpsertsKey)
+        case .snapshots:
+            pendingDeletedSnapshotKeys.remove(id)
+            persistStrings(pendingDeletedSnapshotKeys, key: snapshotsDeletesKey)
+            pendingSnapshotKeys.insert(id)
+            persistStrings(pendingSnapshotKeys, key: snapshotsUpsertsKey)
+        case .mediaLinks:
+            pendingDeletedMediaLinkIDs.remove(id)
+            persistStrings(pendingDeletedMediaLinkIDs, key: mediaLinksDeletesKey)
+            pendingMediaLinkIDs.insert(id)
+            persistStrings(pendingMediaLinkIDs, key: mediaLinksUpsertsKey)
+        case .pendingResolution:
+            pendingDeletedResolutionIDs.remove(id)
+            persistStrings(pendingDeletedResolutionIDs, key: pendingDeletesKey)
+            pendingResolutionIDs.insert(id)
+            persistStrings(pendingResolutionIDs, key: pendingUpsertsKey)
+        }
         scheduleFlush()
     }
 
-    private static func markDeleted(
-        _ id: String,
-        changed: inout Set<String>,
-        deletes: inout Set<String>,
-        changedKey: String,
-        deleteKey: String
-    ) {
+    private static func markDeleted(_ id: String, resource: QueueResource) {
         guard KinemaAuthStore.isSignedIn else { return }
         loadPersistedQueues()
-        changed.remove(id)
-        persistStrings(changed, key: changedKey)
-        deletes.insert(id)
-        persistStrings(deletes, key: deleteKey)
+        switch resource {
+        case .activity:
+            pendingActivityIDs.remove(id)
+            persistStrings(pendingActivityIDs, key: activityUpsertsKey)
+            pendingDeletedActivityIDs.insert(id)
+            persistStrings(pendingDeletedActivityIDs, key: activityDeletesKey)
+        case .catalog:
+            pendingCatalogIDs.remove(id)
+            persistStrings(pendingCatalogIDs, key: catalogUpsertsKey)
+            pendingDeletedCatalogIDs.insert(id)
+            persistStrings(pendingDeletedCatalogIDs, key: catalogDeletesKey)
+        case .tracked:
+            pendingTrackedIDs.remove(id)
+            persistStrings(pendingTrackedIDs, key: trackedUpsertsKey)
+            pendingDeletedTrackedIDs.insert(id)
+            persistStrings(pendingDeletedTrackedIDs, key: trackedDeletesKey)
+        case .resume:
+            pendingResumeKeys.remove(id)
+            persistStrings(pendingResumeKeys, key: resumeUpsertsKey)
+            pendingResumeDeleteKeys.insert(id)
+            persistStrings(pendingResumeDeleteKeys, key: resumeDeletesKey)
+        case .lists:
+            pendingListIDs.remove(id)
+            persistStrings(pendingListIDs, key: listsUpsertsKey)
+            pendingDeletedListIDs.insert(id)
+            persistStrings(pendingDeletedListIDs, key: listsDeletesKey)
+        case .listItems:
+            pendingListItemIDs.remove(id)
+            persistStrings(pendingListItemIDs, key: listItemsUpsertsKey)
+            pendingDeletedListItemIDs.insert(id)
+            persistStrings(pendingDeletedListItemIDs, key: listItemsDeletesKey)
+        case .memories:
+            pendingMemoryKeys.remove(id)
+            persistStrings(pendingMemoryKeys, key: memoriesUpsertsKey)
+            pendingDeletedMemoryKeys.insert(id)
+            persistStrings(pendingDeletedMemoryKeys, key: memoriesDeletesKey)
+        case .snapshots:
+            pendingSnapshotKeys.remove(id)
+            persistStrings(pendingSnapshotKeys, key: snapshotsUpsertsKey)
+            pendingDeletedSnapshotKeys.insert(id)
+            persistStrings(pendingDeletedSnapshotKeys, key: snapshotsDeletesKey)
+        case .mediaLinks:
+            pendingMediaLinkIDs.remove(id)
+            persistStrings(pendingMediaLinkIDs, key: mediaLinksUpsertsKey)
+            pendingDeletedMediaLinkIDs.insert(id)
+            persistStrings(pendingDeletedMediaLinkIDs, key: mediaLinksDeletesKey)
+        case .pendingResolution:
+            pendingResolutionIDs.remove(id)
+            persistStrings(pendingResolutionIDs, key: pendingUpsertsKey)
+            pendingDeletedResolutionIDs.insert(id)
+            persistStrings(pendingDeletedResolutionIDs, key: pendingDeletesKey)
+        }
         scheduleFlush()
     }
 
     public static func noteActivityChanged(_ id: UUID) {
-        markChanged(
-            id.uuidString,
-            changed: &pendingActivityIDs,
-            deletes: &pendingDeletedActivityIDs,
-            changedKey: activityUpsertsKey,
-            deleteKey: activityDeletesKey
-        )
+        markChanged(id.uuidString, resource: .activity)
     }
 
     public static func noteActivityRemoved(_ id: UUID) {
-        markDeleted(
-            id.uuidString,
-            changed: &pendingActivityIDs,
-            deletes: &pendingDeletedActivityIDs,
-            changedKey: activityUpsertsKey,
-            deleteKey: activityDeletesKey
-        )
+        markDeleted(id.uuidString, resource: .activity)
     }
 
     public static func noteCatalogChanged(_ targetID: String) {
-        markChanged(
-            targetID,
-            changed: &pendingCatalogIDs,
-            deletes: &pendingDeletedCatalogIDs,
-            changedKey: catalogUpsertsKey,
-            deleteKey: catalogDeletesKey
-        )
+        markChanged(targetID, resource: .catalog)
     }
 
     public static func noteCatalogRemoved(_ targetID: String) {
-        markDeleted(
-            targetID,
-            changed: &pendingCatalogIDs,
-            deletes: &pendingDeletedCatalogIDs,
-            changedKey: catalogUpsertsKey,
-            deleteKey: catalogDeletesKey
-        )
+        markDeleted(targetID, resource: .catalog)
     }
 
     public static func noteTrackedChanged(_ targetID: String) {
-        markChanged(
-            targetID,
-            changed: &pendingTrackedIDs,
-            deletes: &pendingDeletedTrackedIDs,
-            changedKey: trackedUpsertsKey,
-            deleteKey: trackedDeletesKey
-        )
+        markChanged(targetID, resource: .tracked)
     }
 
     public static func noteTrackedRemoved(_ targetID: String) {
-        markDeleted(
-            targetID,
-            changed: &pendingTrackedIDs,
-            deletes: &pendingDeletedTrackedIDs,
-            changedKey: trackedUpsertsKey,
-            deleteKey: trackedDeletesKey
-        )
+        markDeleted(targetID, resource: .tracked)
     }
 
     public static func noteResumeChanged(_ key: String) {
-        markChanged(
-            key,
-            changed: &pendingResumeKeys,
-            deletes: &pendingResumeDeleteKeys,
-            changedKey: resumeUpsertsKey,
-            deleteKey: resumeDeletesKey
-        )
+        markChanged(key, resource: .resume)
     }
 
     public static func noteResumeRemoved(_ key: String) {
-        markDeleted(
-            key,
-            changed: &pendingResumeKeys,
-            deletes: &pendingResumeDeleteKeys,
-            changedKey: resumeUpsertsKey,
-            deleteKey: resumeDeletesKey
-        )
+        markDeleted(key, resource: .resume)
     }
 
     public static func noteListChanged(_ id: UUID) {
-        markChanged(
-            id.uuidString,
-            changed: &pendingListIDs,
-            deletes: &pendingDeletedListIDs,
-            changedKey: listsUpsertsKey,
-            deleteKey: listsDeletesKey
-        )
+        markChanged(id.uuidString, resource: .lists)
     }
 
     public static func noteListRemoved(_ id: UUID) {
-        markDeleted(
-            id.uuidString,
-            changed: &pendingListIDs,
-            deletes: &pendingDeletedListIDs,
-            changedKey: listsUpsertsKey,
-            deleteKey: listsDeletesKey
-        )
+        markDeleted(id.uuidString, resource: .lists)
     }
 
     public static func noteListItemChanged(_ id: UUID) {
-        markChanged(
-            id.uuidString,
-            changed: &pendingListItemIDs,
-            deletes: &pendingDeletedListItemIDs,
-            changedKey: listItemsUpsertsKey,
-            deleteKey: listItemsDeletesKey
-        )
+        markChanged(id.uuidString, resource: .listItems)
     }
 
     public static func noteListItemRemoved(_ id: UUID) {
-        markDeleted(
-            id.uuidString,
-            changed: &pendingListItemIDs,
-            deletes: &pendingDeletedListItemIDs,
-            changedKey: listItemsUpsertsKey,
-            deleteKey: listItemsDeletesKey
-        )
+        markDeleted(id.uuidString, resource: .listItems)
     }
 
     public static func noteMemoryChanged(_ showKey: String) {
-        markChanged(
-            showKey,
-            changed: &pendingMemoryKeys,
-            deletes: &pendingDeletedMemoryKeys,
-            changedKey: memoriesUpsertsKey,
-            deleteKey: memoriesDeletesKey
-        )
+        markChanged(showKey, resource: .memories)
     }
 
     public static func noteSnapshotChanged(_ showTargetID: String) {
-        markChanged(
-            showTargetID,
-            changed: &pendingSnapshotKeys,
-            deletes: &pendingDeletedSnapshotKeys,
-            changedKey: snapshotsUpsertsKey,
-            deleteKey: snapshotsDeletesKey
-        )
+        markChanged(showTargetID, resource: .snapshots)
     }
 
     public static func noteSnapshotRemoved(_ showTargetID: String) {
-        markDeleted(
-            showTargetID,
-            changed: &pendingSnapshotKeys,
-            deletes: &pendingDeletedSnapshotKeys,
-            changedKey: snapshotsUpsertsKey,
-            deleteKey: snapshotsDeletesKey
-        )
+        markDeleted(showTargetID, resource: .snapshots)
     }
 
     public static func noteMediaLinkChanged(_ id: UUID) {
-        markChanged(
-            id.uuidString,
-            changed: &pendingMediaLinkIDs,
-            deletes: &pendingDeletedMediaLinkIDs,
-            changedKey: mediaLinksUpsertsKey,
-            deleteKey: mediaLinksDeletesKey
-        )
+        markChanged(id.uuidString, resource: .mediaLinks)
     }
 
     public static func noteMediaLinkRemoved(_ id: UUID) {
-        markDeleted(
-            id.uuidString,
-            changed: &pendingMediaLinkIDs,
-            deletes: &pendingDeletedMediaLinkIDs,
-            changedKey: mediaLinksUpsertsKey,
-            deleteKey: mediaLinksDeletesKey
-        )
+        markDeleted(id.uuidString, resource: .mediaLinks)
     }
 
     public static func notePendingResolutionChanged(_ id: UUID) {
-        markChanged(
-            id.uuidString,
-            changed: &pendingResolutionIDs,
-            deletes: &pendingDeletedResolutionIDs,
-            changedKey: pendingUpsertsKey,
-            deleteKey: pendingDeletesKey
-        )
+        markChanged(id.uuidString, resource: .pendingResolution)
     }
 
     public static func notePendingResolutionRemoved(_ id: UUID) {
-        markDeleted(
-            id.uuidString,
-            changed: &pendingResolutionIDs,
-            deletes: &pendingDeletedResolutionIDs,
-            changedKey: pendingUpsertsKey,
-            deleteKey: pendingDeletesKey
-        )
+        markDeleted(id.uuidString, resource: .pendingResolution)
     }
 
     public static func schedulePushAfterLocalSave() {

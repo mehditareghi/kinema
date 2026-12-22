@@ -11,6 +11,8 @@ public struct SettingsView: View {
     @State private var fontFamilies: [SubtitleFontOption] = []
     @State private var selectedCategory: SettingsCategory = .appearance
     @State private var airAlertsEnabled = PlaybillPreferencesStore.episodeAirAlertsEnabled
+    @State private var showWatchRegionPicker = false
+    @AppStorage(PlaybillPreferencesStore.watchRegionKey) private var watchRegionOverride = ""
     private let isStandalone: Bool
     private let initialSection: String?
 
@@ -420,6 +422,26 @@ public struct SettingsView: View {
 
                 Divider()
 
+                Button {
+                    showWatchRegionPicker = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Where to watch region")
+                            .font(KinemaType.label)
+                        Spacer(minLength: 12)
+                        Text(watchRegionDisplayName)
+                            .font(KinemaType.label)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.accent)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider()
+
                 SettingsToggleRow(
                     title: KinemaCopy.playbillAutoScrobble,
                     subtitle: KinemaCopy.playbillAutoScrobbleSubtitle,
@@ -469,6 +491,19 @@ public struct SettingsView: View {
                 #endif
             }
         }
+        .sheet(isPresented: $showWatchRegionPicker) {
+            WatchRegionPickerSheet()
+        }
+    }
+
+    private var watchRegionDisplayName: String {
+        let override = watchRegionOverride.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if override.count == 2, override.allSatisfy(\.isLetter) {
+            return Locale.current.localizedString(forRegionCode: override) ?? override
+        }
+        let device = PlaybillPreferencesStore.deviceWatchRegion
+        let deviceName = Locale.current.localizedString(forRegionCode: device) ?? device
+        return "Device (\(deviceName))"
     }
 
     private var appearanceSettings: some View {
@@ -802,6 +837,99 @@ import UIKit
 #if os(macOS)
 import AppKit
 #endif
+
+private struct WatchRegionPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(PlaybillPreferencesStore.watchRegionKey) private var regionOverride = ""
+
+    private static let regionOptions: [(code: String, name: String)] = {
+        let codes = Set(
+            Locale.Region.isoRegions
+                .map { $0.identifier.uppercased() }
+                .filter { code in
+                    code.count == 2 && code.allSatisfy(\.isLetter)
+                }
+        )
+        return codes
+            .map { code -> (code: String, name: String) in
+                (code, Locale.current.localizedString(forRegionCode: code) ?? code)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }()
+
+    private var deviceRegion: String { PlaybillPreferencesStore.deviceWatchRegion }
+    private var deviceRegionName: String {
+        Locale.current.localizedString(forRegionCode: deviceRegion) ?? deviceRegion
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Default") {
+                    Button {
+                        regionOverride = ""
+                        dismiss()
+                    } label: {
+                        regionRow(
+                            title: "Device region",
+                            subtitle: "\(deviceRegionName) · \(deviceRegion)",
+                            selected: regionOverride.isEmpty
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Section("Countries & regions") {
+                    ForEach(Self.regionOptions, id: \.code) { option in
+                        Button {
+                            regionOverride = option.code
+                            dismiss()
+                        } label: {
+                            regionRow(
+                                title: option.name,
+                                subtitle: option.code,
+                                selected: regionOverride == option.code
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .navigationTitle("Where to watch region")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(KinemaCopy.cancel) { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 480)
+        #endif
+    }
+
+    private func regionRow(title: String, subtitle: String, selected: Bool) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(KinemaType.label)
+                    .foregroundStyle(KinemaTheme.paper)
+                Text(subtitle)
+                    .font(KinemaType.micro)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+            }
+            Spacer()
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(KinemaType.labelStrong)
+                    .foregroundStyle(KinemaTheme.accent)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
 
 private struct SettingsToggleRow: View {
     let title: String

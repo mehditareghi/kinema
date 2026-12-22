@@ -1,14 +1,16 @@
 import Foundation
 
-/// Local-only Backlot credentials.
+/// Local-only Kinema credentials.
 /// Stored under Application Support — **not** iCloud Keychain (no paid Apple / iCloud sync).
 @MainActor
-public enum BacklotAuthStore {
-    private static let fileName = "backlot-auth.json"
+public enum KinemaAuthStore {
+    private static let fileName = "kinema-auth.json"
+    private static let legacyFileName = "backlot-auth.json"
     private static let legacyBaseURLDefaultsKey = "backlot.baseURL"
-    private static let deviceIDDefaultsKey = "backlot.deviceID"
+    private static let deviceIDDefaultsKey = "kinema.deviceID"
+    private static let legacyDeviceIDDefaultsKey = "backlot.deviceID"
 
-    /// Production Backlot — baked into the app, not user-editable.
+    /// Production Kinema — baked into the app, not user-editable.
     public static let productionBaseURLString = "https://backlot-coral.vercel.app"
 
     private struct AuthFile: Codable {
@@ -37,6 +39,11 @@ public enum BacklotAuthStore {
         if let existing = UserDefaults.standard.string(forKey: deviceIDDefaultsKey), !existing.isEmpty {
             return existing
         }
+        if let legacy = UserDefaults.standard.string(forKey: legacyDeviceIDDefaultsKey), !legacy.isEmpty {
+            UserDefaults.standard.set(legacy, forKey: deviceIDDefaultsKey)
+            UserDefaults.standard.removeObject(forKey: legacyDeviceIDDefaultsKey)
+            return legacy
+        }
         let created = UUID().uuidString
         UserDefaults.standard.set(created, forKey: deviceIDDefaultsKey)
         return created
@@ -64,10 +71,10 @@ public enum BacklotAuthStore {
     public static func signIn(email: String, password: String) async throws {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmedEmail.isEmpty, !password.isEmpty else {
-            throw BacklotClientError.invalidCredentials
+            throw KinemaClientError.invalidCredentials
         }
         guard let url = endpointURL("api/auth/token/") else {
-            throw BacklotClientError.invalidBaseURL
+            throw KinemaClientError.invalidBaseURL
         }
 
         var request = URLRequest(url: url)
@@ -82,19 +89,19 @@ public enum BacklotAuthStore {
 
         let json = try await sendAuthJSON(request)
         try persistTokens(email: trimmedEmail, json: json)
-        BacklotPlaybillSync.resetForAccountChange()
+        KinemaPlaybillSync.resetForAccountChange()
     }
 
     public static func register(email: String, password: String) async throws {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmedEmail.isEmpty, !password.isEmpty else {
-            throw BacklotClientError.invalidCredentials
+            throw KinemaClientError.invalidCredentials
         }
         guard password.count >= 8 else {
-            throw BacklotClientError.weakPassword
+            throw KinemaClientError.weakPassword
         }
         guard let url = endpointURL("api/auth/register/") else {
-            throw BacklotClientError.invalidBaseURL
+            throw KinemaClientError.invalidBaseURL
         }
 
         var request = URLRequest(url: url)
@@ -109,7 +116,7 @@ public enum BacklotAuthStore {
 
         let json = try await sendAuthJSON(request, createdOK: true)
         try persistTokens(email: trimmedEmail, json: json)
-        BacklotPlaybillSync.resetForAccountChange()
+        KinemaPlaybillSync.resetForAccountChange()
     }
 
     /// Backward-compatible alias.
@@ -121,7 +128,8 @@ public enum BacklotAuthStore {
 
     private static func clearLocalSession() {
         try? FileManager.default.removeItem(at: storeURL())
-        BacklotPlaybillSync.resetForAccountChange()
+        try? FileManager.default.removeItem(at: storeURL(legacy: true))
+        KinemaPlaybillSync.resetForAccountChange()
     }
 
     /// Sign out locally immediately, then revoke the refresh token best-effort.
@@ -158,7 +166,7 @@ public enum BacklotAuthStore {
             }
             return auth.accessToken
         }
-        throw BacklotClientError.notSignedIn
+        throw KinemaClientError.notSignedIn
     }
 
     @discardableResult
@@ -176,10 +184,10 @@ public enum BacklotAuthStore {
 
     private static func performRefresh() async throws -> String {
         guard let refresh = load()?.refreshToken, !refresh.isEmpty else {
-            throw BacklotClientError.notSignedIn
+            throw KinemaClientError.notSignedIn
         }
         guard let url = endpointURL("api/auth/token/refresh/") else {
-            throw BacklotClientError.invalidBaseURL
+            throw KinemaClientError.invalidBaseURL
         }
 
         var request = URLRequest(url: url)
@@ -190,23 +198,23 @@ public enum BacklotAuthStore {
         request.httpBody = try JSONSerialization.data(withJSONObject: ["refresh": refresh])
 
         let (data, response) = try await perform(request)
-        guard let http = response as? HTTPURLResponse else { throw BacklotClientError.invalidResponse }
+        guard let http = response as? HTTPURLResponse else { throw KinemaClientError.invalidResponse }
         if http.statusCode == 401 {
             clearLocalSession()
-            throw BacklotClientError.notSignedIn
+            throw KinemaClientError.notSignedIn
         }
         guard (200...299).contains(http.statusCode) else {
-            throw BacklotClientError.httpStatus(http.statusCode)
+            throw KinemaClientError.httpStatus(http.statusCode)
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let access = json["access"] as? String
         else {
-            throw BacklotClientError.invalidResponse
+            throw KinemaClientError.invalidResponse
         }
 
         var auth = load() ?? AuthFile(username: "", accessToken: "", refreshToken: refresh, accessExpiresAt: nil)
         auth.accessToken = access
-        // Rotation is enabled on Backlot; persist the new refresh token.
+        // Rotation is enabled on Kinema; persist the new refresh token.
         if let rotated = json["refresh"] as? String, !rotated.isEmpty {
             auth.refreshToken = rotated
         }
@@ -221,7 +229,7 @@ public enum BacklotAuthStore {
         guard let access = json["access"] as? String,
               let refresh = json["refresh"] as? String
         else {
-            throw BacklotClientError.invalidResponse
+            throw KinemaClientError.invalidResponse
         }
         PlaybillPreferencesStore.clearLegacyTMDBAPIKey()
         save(
@@ -239,21 +247,21 @@ public enum BacklotAuthStore {
         createdOK: Bool = false
     ) async throws -> [String: Any] {
         let (data, response) = try await perform(request)
-        guard let http = response as? HTTPURLResponse else { throw BacklotClientError.invalidResponse }
+        guard let http = response as? HTTPURLResponse else { throw KinemaClientError.invalidResponse }
         if http.statusCode == 401 {
-            throw BacklotClientError.invalidCredentials
+            throw KinemaClientError.invalidCredentials
         }
         if http.statusCode == 400 {
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let detail = firstErrorMessage(in: json) {
-                throw BacklotClientError.serverMessage(detail)
+                throw KinemaClientError.serverMessage(detail)
             }
-            throw BacklotClientError.invalidResponse
+            throw KinemaClientError.invalidResponse
         }
         let ok = createdOK ? (200...299).contains(http.statusCode) : (200...299).contains(http.statusCode)
-        guard ok else { throw BacklotClientError.httpStatus(http.statusCode) }
+        guard ok else { throw KinemaClientError.httpStatus(http.statusCode) }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw BacklotClientError.invalidResponse
+            throw KinemaClientError.invalidResponse
         }
         return json
     }
@@ -277,18 +285,31 @@ public enum BacklotAuthStore {
         return components?.url
     }
 
-    private static func storeURL() -> URL {
+    private static func storeURL(legacy: Bool = false) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let directory = base.appendingPathComponent("Kinema", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appendingPathComponent(fileName)
+        return directory.appendingPathComponent(legacy ? legacyFileName : fileName)
     }
 
     private static func load() -> AuthFile? {
         let url = storeURL()
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(AuthFile.self, from: data)
+        if let data = try? Data(contentsOf: url),
+           let auth = try? JSONDecoder().decode(AuthFile.self, from: data) {
+            return auth
+        }
+        // Migrate the pre-rename local credential file once.
+        let legacyURL = storeURL(legacy: true)
+        guard let data = try? Data(contentsOf: legacyURL),
+              let auth = try? JSONDecoder().decode(AuthFile.self, from: data) else {
+            return nil
+        }
+        if let encoded = try? JSONEncoder().encode(auth) {
+            try? encoded.write(to: url, options: .atomic)
+        }
+        try? FileManager.default.removeItem(at: legacyURL)
+        return auth
     }
 
     private static func save(_ auth: AuthFile) {
@@ -307,12 +328,12 @@ public enum BacklotAuthStore {
             .cannotConnectToHost,
             .timedOut
         ].contains(error.code) {
-            throw BacklotClientError.networkUnavailable
+            throw KinemaClientError.networkUnavailable
         }
     }
 }
 
-public enum BacklotClientError: Error, LocalizedError {
+public enum KinemaClientError: Error, LocalizedError {
     case notSignedIn
     case invalidCredentials
     case weakPassword
@@ -325,21 +346,21 @@ public enum BacklotClientError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notSignedIn:
-            return "Sign in to Backlot in Preferences → Playbill."
+            return "Sign in to Kinema in Preferences → Playbill."
         case .invalidCredentials:
-            return "Wrong Backlot email or password."
+            return "Wrong Kinema email or password."
         case .weakPassword:
             return "Password must be at least 8 characters."
         case .invalidBaseURL:
-            return "Backlot is misconfigured."
+            return "Kinema is misconfigured."
         case .invalidResponse:
-            return "Could not read Backlot response."
+            return "Could not read Kinema response."
         case .serverMessage(let message):
             return message
         case .httpStatus(let code):
-            return "Backlot request failed (HTTP \(code))."
+            return "Kinema request failed (HTTP \(code))."
         case .networkUnavailable:
-            return "Cannot reach Backlot. Check your network connection."
+            return "Cannot reach Kinema. Check your network connection."
         }
     }
 }

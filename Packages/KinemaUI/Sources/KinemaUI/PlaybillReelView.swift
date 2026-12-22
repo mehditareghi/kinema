@@ -2,7 +2,7 @@ import SwiftUI
 import KinemaPlaybill
 import KinemaCore
 
-/// My Reel — overview (always-on) + period chapter from separate Backlot APIs.
+/// My Reel — overview (always-on) + period chapter from separate Kinema APIs.
 /// Chrome matches Up next / Air: KinemaSectionTitle, radius-14 cards, 28pt pad.
 struct PlaybillReelView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -13,8 +13,8 @@ struct PlaybillReelView: View {
     @State private var playbillToken: UUID?
     @State private var isLoadingOverview = false
     @State private var isLoadingPeriod = false
-    @State private var overviewSource: BacklotReelClient.Source?
-    @State private var periodSource: BacklotReelClient.Source?
+    @State private var overviewSource: KinemaReelClient.Source?
+    @State private var periodSource: KinemaReelClient.Source?
     @State private var loadError: String?
     @State private var selectedHeatmapDay: PlaybillReelHeatmapDay?
     @State private var heatmapMeasuredWidth: CGFloat = 0
@@ -69,11 +69,11 @@ struct PlaybillReelView: View {
                 #endif
         }
         .onAppear {
-            if let cached = BacklotReelClient.cachedOverview() {
+            if let cached = KinemaReelClient.cachedOverview() {
                 overview = cached
                 overviewSource = .cache
             }
-            if let cached = BacklotReelClient.cachedPeriod(range: range) {
+            if let cached = KinemaReelClient.cachedPeriod(range: range) {
                 period = cached
                 periodSource = .cache
             }
@@ -94,7 +94,7 @@ struct PlaybillReelView: View {
             if let playbillToken { EventBus.shared.unsubscribe(playbillToken) }
         }
         .onChange(of: range) { _, newRange in
-            if let cached = BacklotReelClient.cachedPeriod(range: newRange) {
+            if let cached = KinemaReelClient.cachedPeriod(range: newRange) {
                 period = cached
                 periodSource = .cache
             } else {
@@ -124,7 +124,7 @@ struct PlaybillReelView: View {
                 Image(systemName: source == .cache ? "externaldrive.fill" : "icloud.fill")
                     .font(.system(size: 10, weight: .semibold))
             }
-            Text(loading ? "Updating" : (source == .cache ? "Cached" : "Backlot"))
+            Text(loading ? "Updating" : (source == .cache ? "Cached" : "Kinema"))
                 .font(KinemaType.micro)
                 .lineLimit(1)
         }
@@ -1200,7 +1200,7 @@ struct PlaybillReelView: View {
         VStack(alignment: .leading, spacing: 10) {
             KinemaSectionTitle("My Reel", systemImage: "film.stack")
             Label(
-                "Finish a title, mark episodes, or import history. My Reel is computed on Backlot.",
+                "Finish a title, mark episodes, or import history. My Reel is computed in Kinema.",
                 systemImage: "film.stack"
             )
             .font(KinemaType.label)
@@ -1302,7 +1302,7 @@ struct PlaybillReelView: View {
         isLoadingOverview = true
         defer { isLoadingOverview = false }
         do {
-            let (value, source) = try await BacklotReelClient.loadOverview(forceNetwork: forceNetwork)
+            let (value, source) = try await KinemaReelClient.loadOverview(forceNetwork: forceNetwork)
             overview = value
             overviewSource = source
             loadError = nil
@@ -1315,7 +1315,7 @@ struct PlaybillReelView: View {
         isLoadingPeriod = true
         defer { isLoadingPeriod = false }
         do {
-            let (value, source) = try await BacklotReelClient.loadPeriod(range: range, forceNetwork: forceNetwork)
+            let (value, source) = try await KinemaReelClient.loadPeriod(range: range, forceNetwork: forceNetwork)
             period = value
             periodSource = source
         } catch {

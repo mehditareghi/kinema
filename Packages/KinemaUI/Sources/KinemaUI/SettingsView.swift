@@ -413,9 +413,9 @@ public struct SettingsView: View {
         KinemaCard(title: KinemaCopy.playbillSettingsTitle, icon: "ticket.fill") {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(KinemaCopy.playbillBacklotAccount)
+                    Text(KinemaCopy.playbillKinemaAccount)
                         .font(KinemaType.labelStrong)
-                    BacklotSignInForm()
+                    KinemaSignInForm()
                 }
 
                 Divider()

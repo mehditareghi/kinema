@@ -26,7 +26,7 @@ public enum PlaybillStore {
         var db = load()
         db.showMetadataSnapshots[snapshot.showTargetID] = snapshot
         save(db)
-        BacklotPlaybillSync.noteSnapshotChanged(snapshot.showTargetID)
+        KinemaPlaybillSync.noteSnapshotChanged(snapshot.showTargetID)
     }
 
     public static func pendingWatchResolutions() -> [PendingWatchResolution] {
@@ -63,7 +63,7 @@ public enum PlaybillStore {
         )
         db.pendingWatchResolutions.append(pending)
         save(db)
-        BacklotPlaybillSync.notePendingResolutionChanged(pending.id)
+        KinemaPlaybillSync.notePendingResolutionChanged(pending.id)
         EventBus.shared.emit(.playbillUpdated)
         return pending
     }
@@ -75,7 +75,7 @@ public enum PlaybillStore {
         db.pendingWatchResolutions[index].lastAttemptAt = Date()
         db.pendingWatchResolutions[index].lastError = error
         save(db)
-        BacklotPlaybillSync.notePendingResolutionChanged(id)
+        KinemaPlaybillSync.notePendingResolutionChanged(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -85,7 +85,7 @@ public enum PlaybillStore {
         db.pendingWatchResolutions.removeAll { $0.id == id }
         guard db.pendingWatchResolutions.count != oldCount else { return }
         save(db)
-        BacklotPlaybillSync.notePendingResolutionRemoved(id)
+        KinemaPlaybillSync.notePendingResolutionRemoved(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -143,10 +143,10 @@ public enum PlaybillStore {
             addedItemIDs.append(item.id)
         }
         save(db)
-        BacklotPlaybillSync.noteTrackedChanged(targetID)
-        BacklotPlaybillSync.noteCatalogChanged(targetID)
-        for id in removedItemIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
-        for id in addedItemIDs { BacklotPlaybillSync.noteListItemChanged(id) }
+        KinemaPlaybillSync.noteTrackedChanged(targetID)
+        KinemaPlaybillSync.noteCatalogChanged(targetID)
+        for id in removedItemIDs { KinemaPlaybillSync.noteListItemRemoved(id) }
+        for id in addedItemIDs { KinemaPlaybillSync.noteListItemChanged(id) }
         rememberShow(showKey: MediaSeriesOrganizer.showKey(forTitle: entry.title), tmdbShowID: entry.tmdbID)
         PlaybillLibraryResolver.indexLibraryMedia(forShowTargetID: targetID)
         EventBus.shared.emit(.playbillUpdated)
@@ -166,8 +166,8 @@ public enum PlaybillStore {
         }
         guard had || !removedItemIDs.isEmpty else { return }
         save(db)
-        if had { BacklotPlaybillSync.noteTrackedRemoved(targetID) }
-        for id in removedItemIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
+        if had { KinemaPlaybillSync.noteTrackedRemoved(targetID) }
+        for id in removedItemIDs { KinemaPlaybillSync.noteListItemRemoved(id) }
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -201,9 +201,9 @@ public enum PlaybillStore {
         guard changed else { return }
         // Status-only writes must not rebuild watched-episode indexes or rescan watchlist.
         save(db, invalidateDerivedCaches: false, pruneWatchlist: false)
-        if statusChanged { BacklotPlaybillSync.noteTrackedChanged(targetID) }
-        for id in removedItemIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
-        for id in addedItemIDs { BacklotPlaybillSync.noteListItemChanged(id) }
+        if statusChanged { KinemaPlaybillSync.noteTrackedChanged(targetID) }
+        for id in removedItemIDs { KinemaPlaybillSync.noteListItemRemoved(id) }
+        for id in addedItemIDs { KinemaPlaybillSync.noteListItemChanged(id) }
         if notify {
             EventBus.shared.emit(.playbillUpdated)
         }
@@ -236,7 +236,7 @@ public enum PlaybillStore {
         }
         guard demoted > 0 else { return 0 }
         save(db, invalidateDerivedCaches: false, pruneWatchlist: false)
-        for targetID in demotedTargetIDs { BacklotPlaybillSync.noteTrackedChanged(targetID) }
+        for targetID in demotedTargetIDs { KinemaPlaybillSync.noteTrackedChanged(targetID) }
         if notify {
             EventBus.shared.emit(.playbillUpdated)
         }
@@ -356,7 +356,7 @@ public enum PlaybillStore {
         let list = PlaybillList(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
         db.lists.append(list)
         save(db)
-        BacklotPlaybillSync.noteListChanged(list.id)
+        KinemaPlaybillSync.noteListChanged(list.id)
         EventBus.shared.emit(.playbillUpdated)
         return list
     }
@@ -368,7 +368,7 @@ public enum PlaybillStore {
         db.lists[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         db.lists[index].updatedAt = Date()
         save(db)
-        BacklotPlaybillSync.noteListChanged(id)
+        KinemaPlaybillSync.noteListChanged(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -378,7 +378,7 @@ public enum PlaybillStore {
         db.lists.removeAll { $0.id == id }
         db.listItems.removeAll { $0.listID == id }
         save(db)
-        BacklotPlaybillSync.noteListRemoved(id)
+        KinemaPlaybillSync.noteListRemoved(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -396,7 +396,7 @@ public enum PlaybillStore {
             db.lists[index].updatedAt = Date()
         }
         save(db)
-        BacklotPlaybillSync.noteListItemChanged(item.id)
+        KinemaPlaybillSync.noteListItemChanged(item.id)
         EventBus.shared.emit(.playbillUpdated)
         return item
     }
@@ -412,7 +412,7 @@ public enum PlaybillStore {
             db.lists[index].updatedAt = Date()
         }
         save(db)
-        for id in removedIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
+        for id in removedIDs { KinemaPlaybillSync.noteListItemRemoved(id) }
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -560,7 +560,7 @@ public enum PlaybillStore {
         guard !removed.isEmpty else { return [] }
         save(db)
         for key in removed {
-            BacklotPlaybillSync.noteResumeRemoved(key)
+            KinemaPlaybillSync.noteResumeRemoved(key)
         }
         EventBus.shared.emit(.playbillUpdated)
         return removed
@@ -577,7 +577,7 @@ public enum PlaybillStore {
         if duration > 0, position >= duration - 10 {
             db.playbackProgress.removeValue(forKey: targetID)
             save(db)
-            BacklotPlaybillSync.noteResumeRemoved(targetID)
+            KinemaPlaybillSync.noteResumeRemoved(targetID)
             return
         } else if position > 5 {
             db.playbackProgress[targetID] = TitlePlaybackProgress(
@@ -588,7 +588,7 @@ public enum PlaybillStore {
             return
         }
         save(db)
-        BacklotPlaybillSync.noteResumeChanged(targetID)
+        KinemaPlaybillSync.noteResumeChanged(targetID)
     }
 
     /// Put a confidently identified title into the user's active Playbill as soon
@@ -619,12 +619,12 @@ public enum PlaybillStore {
     public static func clearPlaybackProgress(for targetID: String) {
         var db = load()
         guard db.playbackProgress[targetID] != nil else {
-            BacklotPlaybillSync.noteResumeRemoved(targetID)
+            KinemaPlaybillSync.noteResumeRemoved(targetID)
             return
         }
         db.playbackProgress.removeValue(forKey: targetID)
         save(db)
-        BacklotPlaybillSync.noteResumeRemoved(targetID)
+        KinemaPlaybillSync.noteResumeRemoved(targetID)
     }
 
     public static func isWatched(targetID: String) -> Bool {
@@ -694,7 +694,7 @@ public enum PlaybillStore {
                 && (targetID == nil || link.targetID == targetID)
         }
         save(db)
-        for id in removedIDs { BacklotPlaybillSync.noteMediaLinkRemoved(id) }
+        for id in removedIDs { KinemaPlaybillSync.noteMediaLinkRemoved(id) }
         EventBus.shared.emit(.playbillUpdated)
         return true
     }
@@ -718,7 +718,7 @@ public enum PlaybillStore {
         db.activities[index].watchedAt = watchedAt
         let targetID = db.activities[index].targetID
         save(db)
-        BacklotPlaybillSync.noteActivityChanged(id)
+        KinemaPlaybillSync.noteActivityChanged(id)
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
         return true
@@ -745,7 +745,7 @@ public enum PlaybillStore {
         let resolved = db.catalog[entry.id].map { mergeCatalogEntry(existing: $0, incoming: entry) } ?? entry
         db.catalog[entry.id] = resolved
         save(db)
-        BacklotPlaybillSync.noteCatalogChanged(resolved.id)
+        KinemaPlaybillSync.noteCatalogChanged(resolved.id)
         return resolved
     }
 
@@ -835,10 +835,10 @@ public enum PlaybillStore {
             consumeWatchLaterAndStartSeries(for: entry, in: &db)
         }
         save(db)
-        BacklotPlaybillSync.noteActivityChanged(activity.id)
-        BacklotPlaybillSync.noteCatalogChanged(targetID)
+        KinemaPlaybillSync.noteActivityChanged(activity.id)
+        KinemaPlaybillSync.noteCatalogChanged(targetID)
         if completion == .full {
-            BacklotPlaybillSync.noteResumeRemoved(targetID)
+            KinemaPlaybillSync.noteResumeRemoved(targetID)
         }
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
@@ -888,12 +888,12 @@ public enum PlaybillStore {
         guard logged > 0 else { return 0 }
         save(db)
         for activityID in loggedActivityIDs {
-            BacklotPlaybillSync.noteActivityChanged(activityID)
+            KinemaPlaybillSync.noteActivityChanged(activityID)
         }
         for targetID in loggedIDs {
-            BacklotPlaybillSync.noteCatalogChanged(targetID)
+            KinemaPlaybillSync.noteCatalogChanged(targetID)
             if completion == .full {
-                BacklotPlaybillSync.noteResumeRemoved(targetID)
+                KinemaPlaybillSync.noteResumeRemoved(targetID)
             }
         }
         let lastLoggedID = loggedIDs.last
@@ -917,13 +917,13 @@ public enum PlaybillStore {
             db.listItems.removeAll {
                 $0.listID == watchlistID && ($0.targetID == entry.id || $0.targetID == owningTargetID)
             }
-            for id in removedIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
+            for id in removedIDs { KinemaPlaybillSync.noteListItemRemoved(id) }
         }
         if let parentID = entry.parentShowID,
            let index = db.trackedShows.firstIndex(where: { $0.targetID == parentID }),
            db.trackedShows[index].status == .planToWatch {
             db.trackedShows[index].status = .watching
-            BacklotPlaybillSync.noteTrackedChanged(parentID)
+            KinemaPlaybillSync.noteTrackedChanged(parentID)
         }
     }
 
@@ -1042,7 +1042,7 @@ public enum PlaybillStore {
         db.activities.removeAll { $0.id == id }
         guard db.activities.count != original else { return nil }
         save(db)
-        BacklotPlaybillSync.noteActivityRemoved(id)
+        KinemaPlaybillSync.noteActivityRemoved(id)
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: removed.targetID)
         return PlaybillWatchRemovalSnapshot(activities: [removed])
@@ -1070,10 +1070,10 @@ public enum PlaybillStore {
         db.playbackProgress.removeValue(forKey: targetID)
         save(db)
         for activity in removedActivities {
-            BacklotPlaybillSync.noteActivityRemoved(activity.id)
+            KinemaPlaybillSync.noteActivityRemoved(activity.id)
         }
         if !removedProgress.isEmpty {
-            BacklotPlaybillSync.noteResumeRemoved(targetID)
+            KinemaPlaybillSync.noteResumeRemoved(targetID)
         }
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
@@ -1107,10 +1107,10 @@ public enum PlaybillStore {
         }
         save(db)
         for activity in removedActivities {
-            BacklotPlaybillSync.noteActivityRemoved(activity.id)
+            KinemaPlaybillSync.noteActivityRemoved(activity.id)
         }
         for targetID in removedProgress.keys {
-            BacklotPlaybillSync.noteResumeRemoved(targetID)
+            KinemaPlaybillSync.noteResumeRemoved(targetID)
         }
         EventBus.shared.emit(.playbillUpdated)
         for targetID in targetIDs {
@@ -1141,10 +1141,10 @@ public enum PlaybillStore {
         guard changed else { return }
         save(db)
         for activity in snapshot.activities {
-            BacklotPlaybillSync.noteActivityChanged(activity.id)
+            KinemaPlaybillSync.noteActivityChanged(activity.id)
         }
         for targetID in snapshot.playbackProgress.keys {
-            BacklotPlaybillSync.noteResumeChanged(targetID)
+            KinemaPlaybillSync.noteResumeChanged(targetID)
         }
         EventBus.shared.emit(.playbillUpdated)
         for targetID in targetIDs {
@@ -1196,8 +1196,8 @@ public enum PlaybillStore {
         }
         guard changed else { return }
         save(db)
-        for id in removedIDs { BacklotPlaybillSync.noteMediaLinkRemoved(id) }
-        for id in addedIDs { BacklotPlaybillSync.noteMediaLinkChanged(id) }
+        for id in removedIDs { KinemaPlaybillSync.noteMediaLinkRemoved(id) }
+        for id in addedIDs { KinemaPlaybillSync.noteMediaLinkChanged(id) }
         for link in links {
             MediaWatchCoordinator.backfillPlaybillProgress(forMediaID: link.mediaID, targetID: link.targetID)
         }
@@ -1218,7 +1218,7 @@ public enum PlaybillStore {
             confirmedAt: Date()
         ))
         save(db)
-        BacklotPlaybillSync.noteMemoryChanged(showKey)
+        KinemaPlaybillSync.noteMemoryChanged(showKey)
     }
 
     public static func statistics() -> PlaybillStatistics {
@@ -1284,7 +1284,7 @@ public enum PlaybillStore {
         try mergeCloudSnapshot(from: data, replaceMissingLocalOnly: !merge)
     }
 
-    /// Merge a Backlot / backup v8 document by stable IDs (no duplicate activities).
+    /// Merge a Kinema / backup v8 document by stable IDs (no duplicate activities).
     /// - Existing UUID rows are updated in place from the cloud copy.
     /// - Local-only rows (unknown UUID) are kept.
     @discardableResult
@@ -2047,7 +2047,7 @@ public enum PlaybillStore {
             PlaybillShowFeedBuilder.invalidateRecentWatchedEpisodeCache()
         }
         if notifyRemote {
-            BacklotPlaybillSync.schedulePushAfterLocalSave()
+            KinemaPlaybillSync.schedulePushAfterLocalSave()
         }
     }
 

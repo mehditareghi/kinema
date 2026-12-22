@@ -8,7 +8,7 @@ public enum PlaybillPreferencesStore {
     private static let scrobbleStreamsKey = "playbill.scrobbleStreams"
     private static let episodeAirAlertsKey = "playbill.episodeAirAlerts"
 
-    /// Legacy device TMDB key — cleared after Backlot sign-in. Kept only for migration cleanup.
+    /// Legacy device TMDB key — cleared after Kinema sign-in. Kept only for migration cleanup.
     public static var tmdbAPIKey: String {
         get { UserDefaults.standard.string(forKey: tmdbAPIKeyKey) ?? "" }
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: tmdbAPIKeyKey) }
@@ -18,9 +18,9 @@ public enum PlaybillPreferencesStore {
         UserDefaults.standard.removeObject(forKey: tmdbAPIKeyKey)
     }
 
-    /// Ready for TMDB-backed discovery: signed into Backlot (server holds the TMDB credentials).
+    /// Ready for TMDB-backed discovery: signed into Kinema (server holds the TMDB credentials).
     public static var isConfigured: Bool {
-        BacklotAuthStore.isSignedIn
+        KinemaAuthStore.isSignedIn
     }
 
     /// Auto-log watches from Kinema playback when completion threshold is reached.

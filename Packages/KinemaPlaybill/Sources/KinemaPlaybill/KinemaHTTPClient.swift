@@ -1,8 +1,8 @@
 import Foundation
 
-/// Authenticated HTTP helper for Backlot APIs (JWT Bearer, local token file).
+/// Authenticated HTTP helper for Kinema APIs (JWT Bearer, local token file).
 @MainActor
-enum BacklotHTTPClient {
+enum KinemaHTTPClient {
     static func getJSON(
         path: String,
         queryItems: [URLQueryItem] = []
@@ -32,7 +32,7 @@ enum BacklotHTTPClient {
     ) async throws -> [String: Any] {
         let data = try await requestData(method: method, path: path, queryItems: queryItems, body: body)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw BacklotClientError.invalidResponse
+            throw KinemaClientError.invalidResponse
         }
         return json
     }
@@ -44,8 +44,8 @@ enum BacklotHTTPClient {
         body: Data?,
         allowingRetry: Bool = true
     ) async throws -> Data {
-        guard let root = BacklotAuthStore.baseURL ?? URL(string: BacklotAuthStore.defaultBaseURLString) else {
-            throw BacklotClientError.invalidBaseURL
+        guard let root = KinemaAuthStore.baseURL ?? URL(string: KinemaAuthStore.defaultBaseURLString) else {
+            throw KinemaClientError.invalidBaseURL
         }
         // Build path manually — appendingPathComponent percent-encodes slashes.
         // Django APPEND_SLASH: always end with / so POST/PUT are not redirected (500).
@@ -57,14 +57,14 @@ enum BacklotHTTPClient {
         if !queryItems.isEmpty {
             components?.queryItems = queryItems
         }
-        guard let url = components?.url else { throw BacklotClientError.invalidBaseURL }
+        guard let url = components?.url else { throw KinemaClientError.invalidBaseURL }
 
-        var access = try await BacklotAuthStore.validAccessToken()
+        var access = try await KinemaAuthStore.validAccessToken()
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
-        request.setValue(BacklotAuthStore.deviceID, forHTTPHeaderField: "X-Kinema-Device-Id")
+        request.setValue(KinemaAuthStore.deviceID, forHTTPHeaderField: "X-Kinema-Device-Id")
         request.timeoutInterval = 120
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -81,15 +81,15 @@ enum BacklotHTTPClient {
             .cannotConnectToHost,
             .timedOut
         ].contains(error.code) {
-            throw BacklotClientError.networkUnavailable
+            throw KinemaClientError.networkUnavailable
         }
 
         guard let http = response as? HTTPURLResponse else {
-            throw BacklotClientError.invalidResponse
+            throw KinemaClientError.invalidResponse
         }
 
         if http.statusCode == 401, allowingRetry {
-            access = try await BacklotAuthStore.refreshAccessToken()
+            access = try await KinemaAuthStore.refreshAccessToken()
             return try await requestData(
                 method: method,
                 path: path,
@@ -100,10 +100,10 @@ enum BacklotHTTPClient {
         }
 
         if http.statusCode == 401 {
-            throw BacklotClientError.notSignedIn
+            throw KinemaClientError.notSignedIn
         }
         guard (200...299).contains(http.statusCode) else {
-            throw BacklotClientError.httpStatus(http.statusCode)
+            throw KinemaClientError.httpStatus(http.statusCode)
         }
         return data
     }

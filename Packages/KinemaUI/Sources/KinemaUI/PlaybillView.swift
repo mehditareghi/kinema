@@ -226,7 +226,7 @@ public struct PlaybillView: View {
         if pendingIdentificationCount > 0 {
             return "\(pendingIdentificationCount) saved watch\(pendingIdentificationCount == 1 ? " needs" : "es need") title identification."
         }
-        return "Sign in to Backlot to discover and refresh titles. Saved watching data remains available."
+        return "Sign in to Kinema to discover and refresh titles. Saved watching data remains available."
     }
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -536,13 +536,13 @@ struct PlaybillTimelineTab: View {
 
     private func loadProgramme(forceNetwork: Bool) async {
         if sections.isEmpty { isLoading = true }
-        // Prefer last Backlot payload so artwork doesn't flash through a local rebuild.
+        // Prefer last Kinema payload so artwork doesn't flash through a local rebuild.
         if sections.isEmpty {
             refreshHistory()
-            if let cached = BacklotProgrammeClient.cached(), !cached.sections.isEmpty {
+            if let cached = KinemaProgrammeClient.cached(), !cached.sections.isEmpty {
                 sections = cached.sections
                 isLoading = false
-            } else if !BacklotAuthStore.isSignedIn {
+            } else if !KinemaAuthStore.isSignedIn {
                 let local = PlaybillProgrammeBuilder.buildLocal()
                 if !local.sections.isEmpty {
                     sections = local.sections
@@ -571,7 +571,7 @@ struct PlaybillTimelineTab: View {
     }
 
     /// Apply local watch facts immediately so the stamped card is replaced by
-    /// the next episode (or removed) without waiting for the Backlot round-trip.
+    /// the next episode (or removed) without waiting for the Kinema round-trip.
     private func refreshProgrammeLocally() {
         let local = PlaybillProgrammeBuilder.buildLocal(continuingDays: continuingDays)
         let current = PlaybillProgrammePayload(continuingDays: continuingDays, sections: sections)

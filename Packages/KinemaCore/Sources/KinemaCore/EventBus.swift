@@ -13,7 +13,7 @@ public enum KinemaEvent: Sendable {
     case osdMessage(String)
     case watchProgressUpdated
     case playbillUpdated
-    /// Local Playbill mutations finished pushing to Backlot.
+    /// Local Playbill mutations finished pushing to Kinema.
     case playbillSynced
     case playbillMatchPromptRequested
     /// Open Playbill → On the air (e.g. air-alert notification tap).

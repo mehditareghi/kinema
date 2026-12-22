@@ -88,5 +88,5 @@ struct PlaybillMatchOverlay: View {
     }
 }
 
-/// Legacy alias — Playbill now signs into Backlot instead of storing a TMDB key.
-typealias PlaybillAPIKeyCard = BacklotAccountCard
+/// Legacy alias — Playbill now signs into Kinema instead of storing a TMDB key.
+typealias PlaybillAPIKeyCard = KinemaAccountCard

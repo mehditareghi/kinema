@@ -1,8 +1,8 @@
 import Foundation
 
-/// Fetches upcoming air schedule from Backlot, with a small disk cache.
+/// Fetches upcoming air schedule from Kinema, with a small disk cache.
 @MainActor
-public enum BacklotScheduleClient {
+public enum KinemaScheduleClient {
     public enum Source: String, Sendable {
         case network
         case cache
@@ -15,9 +15,9 @@ public enum BacklotScheduleClient {
 
         public var errorDescription: String? {
             switch self {
-            case .notSignedIn: return "Sign in to Backlot to load the air schedule."
-            case .networkUnavailable: return "Can't reach Backlot right now."
-            case .decodingFailed: return "Backlot returned an unexpected schedule payload."
+            case .notSignedIn: return "Sign in to Kinema to load the air schedule."
+            case .networkUnavailable: return "Can't reach Kinema right now."
+            case .decodingFailed: return "Kinema returned an unexpected schedule payload."
             }
         }
     }
@@ -27,7 +27,7 @@ public enum BacklotScheduleClient {
         lookbackDays: Int = PlaybillScheduleBuilder.defaultLookbackDays,
         forceNetwork: Bool = false
     ) async throws -> (PlaybillSchedulePayload, Source) {
-        if BacklotAuthStore.isSignedIn {
+        if KinemaAuthStore.isSignedIn {
             do {
                 let value = try await fetch(horizonDays: horizonDays, lookbackDays: lookbackDays)
                 try? writeCache(value, horizonDays: horizonDays, lookbackDays: lookbackDays)
@@ -57,7 +57,7 @@ public enum BacklotScheduleClient {
         horizonDays: Int = PlaybillScheduleBuilder.defaultHorizonDays,
         lookbackDays: Int = PlaybillScheduleBuilder.defaultLookbackDays
     ) async throws -> PlaybillSchedulePayload {
-        let data = try await BacklotHTTPClient.requestData(
+        let data = try await KinemaHTTPClient.requestData(
             method: "GET",
             path: "api/playbill/schedule/",
             queryItems: [
@@ -103,7 +103,7 @@ public enum BacklotScheduleClient {
     }
 
     private static func mapError(_ error: Error) -> Error {
-        if let client = error as? BacklotClientError {
+        if let client = error as? KinemaClientError {
             switch client {
             case .notSignedIn: return LoadError.notSignedIn
             case .networkUnavailable: return LoadError.networkUnavailable

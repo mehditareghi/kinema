@@ -8,7 +8,7 @@ import UIKit
 
 // MARK: - The programme
 
-/// Renders Backlot-ordered Up Next sections. No client-side re-sort.
+/// Renders Kinema-ordered Up Next sections. No client-side re-sort.
 struct PlaybillProgrammeTimeline: View {
     let sections: [PlaybillProgrammeSection]
     @Bindable var viewModel: PlayerViewModel
@@ -796,8 +796,8 @@ struct PlaybillOnTheAirTab: View {
     }
 
     private func refresh(forceNetwork: Bool) async {
-        // Fast path: never TMDB-warm the whole library on Air open — Backlot owns the calendar.
-        if days.isEmpty, let cached = BacklotScheduleClient.cached(horizonDays: 30, lookbackDays: 0) {
+        // Fast path: never TMDB-warm the whole library on Air open — Kinema owns the calendar.
+        if days.isEmpty, let cached = KinemaScheduleClient.cached(horizonDays: 30, lookbackDays: 0) {
             days = PlaybillScheduleBuilder.localizeTitles(cached.days)
         }
         isWarming = days.isEmpty

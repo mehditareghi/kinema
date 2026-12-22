@@ -34,8 +34,8 @@ struct KinemaApp: App {
                         _ = PlaybillStore.demoteIncompleteCompletedShows(notify: false)
                         LibraryRootStore.shared.prepareLibraryServices()
                         syncWiFiSharing()
-                        if BacklotAuthStore.isSignedIn {
-                            BacklotPlaybillSync.syncInBackground()
+                        if KinemaAuthStore.isSignedIn {
+                            KinemaPlaybillSync.syncInBackground()
                         }
                         await PlaybillAirAlertScheduler.refresh()
                     }

@@ -122,16 +122,16 @@ public enum PlaybillScheduleBuilder {
         }
     }
 
-    /// Prefer Backlot when it has rows; never let an empty server wipe a richer local map.
+    /// Prefer Kinema when it has rows; never let an empty server wipe a richer local map.
     public static func load(
         horizonDays: Int = defaultHorizonDays,
         lookbackDays: Int = defaultLookbackDays,
         forceNetwork: Bool = false
-    ) async -> (days: [PlaybillScheduleDay], source: BacklotScheduleClient.Source) {
+    ) async -> (days: [PlaybillScheduleDay], source: KinemaScheduleClient.Source) {
         let local = build(horizonDays: horizonDays, lookbackDays: lookbackDays)
-        if BacklotAuthStore.isSignedIn {
+        if KinemaAuthStore.isSignedIn {
             do {
-                let (payload, source) = try await BacklotScheduleClient.load(
+                let (payload, source) = try await KinemaScheduleClient.load(
                     horizonDays: horizonDays,
                     lookbackDays: lookbackDays,
                     forceNetwork: forceNetwork
@@ -143,7 +143,7 @@ public enum PlaybillScheduleBuilder {
                 return (serverDays, source)
             } catch {
                 if !local.isEmpty { return (local, .cache) }
-                if let cached = BacklotScheduleClient.cached(horizonDays: horizonDays, lookbackDays: lookbackDays) {
+                if let cached = KinemaScheduleClient.cached(horizonDays: horizonDays, lookbackDays: lookbackDays) {
                     return (localizeTitles(cached.days), .cache)
                 }
                 return (local, .cache)

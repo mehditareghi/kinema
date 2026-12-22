@@ -1,8 +1,8 @@
 import Foundation
 
-/// Fetches server-ordered Up Next programme sections from Backlot.
+/// Fetches server-ordered Up Next programme sections from Kinema.
 @MainActor
-public enum BacklotProgrammeClient {
+public enum KinemaProgrammeClient {
     public enum Source: String, Sendable {
         case network
         case cache
@@ -15,9 +15,9 @@ public enum BacklotProgrammeClient {
 
         public var errorDescription: String? {
             switch self {
-            case .notSignedIn: return "Sign in to Backlot to load Up next."
-            case .networkUnavailable: return "Can't reach Backlot right now."
-            case .decodingFailed: return "Backlot returned an unexpected programme payload."
+            case .notSignedIn: return "Sign in to Kinema to load Up next."
+            case .networkUnavailable: return "Can't reach Kinema right now."
+            case .decodingFailed: return "Kinema returned an unexpected programme payload."
             }
         }
     }
@@ -26,7 +26,7 @@ public enum BacklotProgrammeClient {
         continuingDays: Int = 14,
         forceNetwork: Bool = false
     ) async throws -> (PlaybillProgrammePayload, Source) {
-        if BacklotAuthStore.isSignedIn {
+        if KinemaAuthStore.isSignedIn {
             do {
                 let value = try await fetch(continuingDays: continuingDays)
                 try? writeCache(value)
@@ -47,7 +47,7 @@ public enum BacklotProgrammeClient {
     }
 
     public static func fetch(continuingDays: Int = 14) async throws -> PlaybillProgrammePayload {
-        let data = try await BacklotHTTPClient.requestData(
+        let data = try await KinemaHTTPClient.requestData(
             method: "GET",
             path: "api/playbill/programme/",
             queryItems: [URLQueryItem(name: "continuingDays", value: String(continuingDays))],
@@ -82,7 +82,7 @@ public enum BacklotProgrammeClient {
     }
 
     private static func mapError(_ error: Error) -> Error {
-        if let client = error as? BacklotClientError {
+        if let client = error as? KinemaClientError {
             switch client {
             case .notSignedIn: return LoadError.notSignedIn
             case .networkUnavailable: return LoadError.networkUnavailable

@@ -30,7 +30,7 @@ public enum TMDBClientError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey:
-            return "Sign in to Backlot in Preferences → Playbill to discover and refresh titles."
+            return "Sign in to Kinema in Preferences → Playbill to discover and refresh titles."
         case .invalidResponse:
             return "Could not read TMDB response."
         case .httpStatus(let code):
@@ -43,7 +43,7 @@ public enum TMDBClientError: Error, LocalizedError {
     }
 }
 
-/// TMDB metadata via Backlot (`/api/tmdb/*`). The API key lives only on the server.
+/// TMDB metadata via Kinema (`/api/tmdb/*`). The API key lives only on the server.
 @MainActor
 public enum TMDBClient {
     /// Poster CDN URLs do not require auth; keep building them locally.
@@ -55,7 +55,7 @@ public enum TMDBClient {
     public static func search(query: String) async throws -> [PlaybillSearchResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let json = try await backlotGET(
+        let json = try await kinemaGET(
             "api/tmdb/search/",
             queryItems: [URLQueryItem(name: "query", value: trimmed)]
         )
@@ -64,27 +64,27 @@ public enum TMDBClient {
     }
 
     public static func fetchMovie(id: Int) async throws -> CatalogEntry {
-        let json = try await backlotGET("api/tmdb/movies/\(id)/")
-        guard let entry = catalogEntry(fromBacklot: json) else { throw TMDBClientError.invalidResponse }
+        let json = try await kinemaGET("api/tmdb/movies/\(id)/")
+        guard let entry = catalogEntry(fromKinema: json) else { throw TMDBClientError.invalidResponse }
         return entry
     }
 
     public static func fetchTVShow(id: Int) async throws -> CatalogEntry {
-        let json = try await backlotGET("api/tmdb/tv/\(id)/")
-        guard let entry = catalogEntry(fromBacklot: json) else { throw TMDBClientError.invalidResponse }
+        let json = try await kinemaGET("api/tmdb/tv/\(id)/")
+        guard let entry = catalogEntry(fromKinema: json) else { throw TMDBClientError.invalidResponse }
         return entry
     }
 
     public static func fetchEpisode(showID: Int, season: Int, episode: Int) async throws -> CatalogEntry {
-        let json = try await backlotGET(
+        let json = try await kinemaGET(
             "api/tmdb/tv/\(showID)/seasons/\(season)/episodes/\(episode)/"
         )
-        guard let entry = catalogEntry(fromBacklot: json) else { throw TMDBClientError.invalidResponse }
+        guard let entry = catalogEntry(fromKinema: json) else { throw TMDBClientError.invalidResponse }
         return entry
     }
 
     public static func fetchSeasonSummaries(showID: Int) async throws -> [TMDBSeasonSummary] {
-        let json = try await backlotGET("api/tmdb/tv/\(showID)/seasons/")
+        let json = try await kinemaGET("api/tmdb/tv/\(showID)/seasons/")
         guard let seasons = json["seasons"] as? [[String: Any]] else { return [] }
         return seasons.compactMap { season in
             guard let number = season["seasonNumber"] as? Int else { return nil }
@@ -98,7 +98,7 @@ public enum TMDBClient {
     }
 
     public static func fetchSeasonEpisodes(showID: Int, season: Int) async throws -> [TMDBEpisodeSummary] {
-        let json = try await backlotGET("api/tmdb/tv/\(showID)/seasons/\(season)/")
+        let json = try await kinemaGET("api/tmdb/tv/\(showID)/seasons/\(season)/")
         guard let episodes = json["episodes"] as? [[String: Any]] else { return [] }
         return episodes.compactMap { episode in
             guard let number = episode["episodeNumber"] as? Int else { return nil }
@@ -132,14 +132,14 @@ public enum TMDBClient {
         if let year {
             items.append(URLQueryItem(name: "year", value: String(year)))
         }
-        let json = try await backlotGET("api/tmdb/best-match/", queryItems: items)
+        let json = try await kinemaGET("api/tmdb/best-match/", queryItems: items)
         guard let result = json["result"] as? [String: Any] else { return nil }
         return searchResult(from: result)
     }
 
     /// Bundled trending / popular / top-rated rails for Discover.
     public static func discoverHome(limit: Int = 12) async throws -> [PlaybillDiscoverSection] {
-        let json = try await backlotGET(
+        let json = try await kinemaGET(
             "api/tmdb/discover-home/",
             queryItems: [URLQueryItem(name: "limit", value: String(limit))]
         )
@@ -153,7 +153,7 @@ public enum TMDBClient {
         limit: Int = 12
     ) async throws -> [PlaybillSearchResult] {
         let kindValue = kind == .movie ? "movie" : "tv"
-        let json = try await backlotGET(
+        let json = try await kinemaGET(
             "api/tmdb/recommendations/",
             queryItems: [
                 URLQueryItem(name: "kind", value: kindValue),
@@ -170,7 +170,7 @@ public enum TMDBClient {
         window: String = "week",
         limit: Int = 20
     ) async throws -> [PlaybillSearchResult] {
-        let json = try await backlotGET(
+        let json = try await kinemaGET(
             "api/tmdb/trending/",
             queryItems: [
                 URLQueryItem(name: "mediaType", value: mediaType),
@@ -182,9 +182,9 @@ public enum TMDBClient {
         return results.compactMap(searchResult(from:))
     }
 
-    // MARK: - Backlot transport
+    // MARK: - Kinema transport
 
-    private static func backlotGET(
+    private static func kinemaGET(
         _ path: String,
         queryItems: [URLQueryItem] = []
     ) async throws -> [String: Any] {
@@ -192,9 +192,9 @@ public enum TMDBClient {
             throw TMDBClientError.missingAPIKey
         }
         do {
-            return try await BacklotHTTPClient.getJSON(path: path, queryItems: queryItems)
-        } catch let error as BacklotClientError {
-            throw mapBacklotError(error)
+            return try await KinemaHTTPClient.getJSON(path: path, queryItems: queryItems)
+        } catch let error as KinemaClientError {
+            throw mapKinemaError(error)
         } catch let error as TMDBClientError {
             throw error
         } catch {
@@ -202,7 +202,7 @@ public enum TMDBClient {
         }
     }
 
-    private static func mapBacklotError(_ error: BacklotClientError) -> TMDBClientError {
+    private static func mapKinemaError(_ error: KinemaClientError) -> TMDBClientError {
         switch error {
         case .notSignedIn, .invalidCredentials, .weakPassword:
             return .missingAPIKey
@@ -251,7 +251,7 @@ public enum TMDBClient {
         )
     }
 
-    private static func catalogEntry(fromBacklot json: [String: Any]) -> CatalogEntry? {
+    private static func catalogEntry(fromKinema json: [String: Any]) -> CatalogEntry? {
         guard let id = json["id"] as? String,
               let kindRaw = json["kind"] as? String,
               let kind = PlaybillMediaKind(rawValue: kindRaw),

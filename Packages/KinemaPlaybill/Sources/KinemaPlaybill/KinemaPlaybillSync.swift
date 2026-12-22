@@ -4,30 +4,30 @@ import KinemaCore
 /// Production sync: paginated resource pulls, small batch upserts, and tombstones.
 /// Local `playbill.json` is a cache. No full-diary snapshot download/upload.
 @MainActor
-public enum BacklotPlaybillSync {
-    private static let sinceKey = "backlot.playbill.since"
-    private static let revisionKey = "backlot.playbill.lastServerRevision"
+public enum KinemaPlaybillSync {
+    private static let sinceKey = "kinema.playbill.since"
+    private static let revisionKey = "kinema.playbill.lastServerRevision"
 
-    private static let activityUpsertsKey = "backlot.playbill.pendingActivities"
-    private static let activityDeletesKey = "backlot.playbill.pendingActivityDeletes"
-    private static let catalogUpsertsKey = "backlot.playbill.pendingCatalog"
-    private static let catalogDeletesKey = "backlot.playbill.pendingCatalogDeletes"
-    private static let trackedUpsertsKey = "backlot.playbill.pendingTracked"
-    private static let trackedDeletesKey = "backlot.playbill.pendingTrackedDeletes"
-    private static let resumeUpsertsKey = "backlot.playbill.pendingResumeUpserts"
-    private static let resumeDeletesKey = "backlot.playbill.pendingResumeDeletes"
-    private static let listsUpsertsKey = "backlot.playbill.pendingLists"
-    private static let listsDeletesKey = "backlot.playbill.pendingListsDeletes"
-    private static let listItemsUpsertsKey = "backlot.playbill.pendingListItems"
-    private static let listItemsDeletesKey = "backlot.playbill.pendingListItemsDeletes"
-    private static let memoriesUpsertsKey = "backlot.playbill.pendingMemories"
-    private static let memoriesDeletesKey = "backlot.playbill.pendingMemoriesDeletes"
-    private static let snapshotsUpsertsKey = "backlot.playbill.pendingSnapshots"
-    private static let snapshotsDeletesKey = "backlot.playbill.pendingSnapshotsDeletes"
-    private static let mediaLinksUpsertsKey = "backlot.playbill.pendingMediaLinks"
-    private static let mediaLinksDeletesKey = "backlot.playbill.pendingMediaLinksDeletes"
-    private static let pendingUpsertsKey = "backlot.playbill.pendingResolutions"
-    private static let pendingDeletesKey = "backlot.playbill.pendingResolutionsDeletes"
+    private static let activityUpsertsKey = "kinema.playbill.pendingActivities"
+    private static let activityDeletesKey = "kinema.playbill.pendingActivityDeletes"
+    private static let catalogUpsertsKey = "kinema.playbill.pendingCatalog"
+    private static let catalogDeletesKey = "kinema.playbill.pendingCatalogDeletes"
+    private static let trackedUpsertsKey = "kinema.playbill.pendingTracked"
+    private static let trackedDeletesKey = "kinema.playbill.pendingTrackedDeletes"
+    private static let resumeUpsertsKey = "kinema.playbill.pendingResumeUpserts"
+    private static let resumeDeletesKey = "kinema.playbill.pendingResumeDeletes"
+    private static let listsUpsertsKey = "kinema.playbill.pendingLists"
+    private static let listsDeletesKey = "kinema.playbill.pendingListsDeletes"
+    private static let listItemsUpsertsKey = "kinema.playbill.pendingListItems"
+    private static let listItemsDeletesKey = "kinema.playbill.pendingListItemsDeletes"
+    private static let memoriesUpsertsKey = "kinema.playbill.pendingMemories"
+    private static let memoriesDeletesKey = "kinema.playbill.pendingMemoriesDeletes"
+    private static let snapshotsUpsertsKey = "kinema.playbill.pendingSnapshots"
+    private static let snapshotsDeletesKey = "kinema.playbill.pendingSnapshotsDeletes"
+    private static let mediaLinksUpsertsKey = "kinema.playbill.pendingMediaLinks"
+    private static let mediaLinksDeletesKey = "kinema.playbill.pendingMediaLinksDeletes"
+    private static let pendingUpsertsKey = "kinema.playbill.pendingResolutions"
+    private static let pendingDeletesKey = "kinema.playbill.pendingResolutionsDeletes"
 
     private static let allQueueKeys = [
         activityUpsertsKey, activityDeletesKey,
@@ -75,8 +75,29 @@ public enum BacklotPlaybillSync {
     /// Match server MAX_LIMIT — fewer round-trips on first sync.
     private static let pageLimit = 500
 
+    private static let legacyPrefix = "backlot.playbill."
+
+    private static func legacyKey(for key: String) -> String? {
+        let prefix = "kinema.playbill."
+        guard key.hasPrefix(prefix) else { return nil }
+        return legacyPrefix + key.dropFirst(prefix.count)
+    }
+
+    private static func stringValue(for key: String) -> String? {
+        if let value = UserDefaults.standard.string(forKey: key) {
+            return value
+        }
+        guard let legacy = legacyKey(for: key),
+              let value = UserDefaults.standard.string(forKey: legacy) else {
+            return nil
+        }
+        UserDefaults.standard.set(value, forKey: key)
+        UserDefaults.standard.removeObject(forKey: legacy)
+        return value
+    }
+
     public static var lastSince: String? {
-        get { UserDefaults.standard.string(forKey: sinceKey) }
+        get { stringValue(for: sinceKey) }
         set {
             if let newValue {
                 UserDefaults.standard.set(newValue, forKey: sinceKey)
@@ -87,7 +108,19 @@ public enum BacklotPlaybillSync {
     }
 
     public static var lastServerRevision: Int {
-        get { UserDefaults.standard.integer(forKey: revisionKey) }
+        get {
+            if UserDefaults.standard.object(forKey: revisionKey) != nil {
+                return UserDefaults.standard.integer(forKey: revisionKey)
+            }
+            guard let legacy = legacyKey(for: revisionKey),
+                  UserDefaults.standard.object(forKey: legacy) != nil else {
+                return 0
+            }
+            let value = UserDefaults.standard.integer(forKey: legacy)
+            UserDefaults.standard.set(value, forKey: revisionKey)
+            UserDefaults.standard.removeObject(forKey: legacy)
+            return value
+        }
         set { UserDefaults.standard.set(newValue, forKey: revisionKey) }
     }
 
@@ -117,16 +150,17 @@ public enum BacklotPlaybillSync {
         pendingDeletedMediaLinkIDs.removeAll()
         pendingResolutionIDs.removeAll()
         pendingDeletedResolutionIDs.removeAll()
-        for key in allQueueKeys {
+        for key in allQueueKeys + [sinceKey, revisionKey] {
             UserDefaults.standard.removeObject(forKey: key)
+            if let legacy = legacyKey(for: key) {
+                UserDefaults.standard.removeObject(forKey: legacy)
+            }
         }
-        UserDefaults.standard.removeObject(forKey: sinceKey)
-        UserDefaults.standard.removeObject(forKey: revisionKey)
     }
 
     /// Fire-and-forget sync for sign-in / app launch — never block the UI.
     public static func syncInBackground() {
-        guard BacklotAuthStore.isSignedIn else { return }
+        guard KinemaAuthStore.isSignedIn else { return }
         backgroundSyncTask?.cancel()
         backgroundSyncTask = Task { @MainActor in
             do {
@@ -142,7 +176,7 @@ public enum BacklotPlaybillSync {
     /// Push local mutations, then pull changed pages unless the server is unchanged.
     @discardableResult
     public static func syncNow() async throws -> SyncResult {
-        guard BacklotAuthStore.isSignedIn else { throw BacklotClientError.notSignedIn }
+        guard KinemaAuthStore.isSignedIn else { throw KinemaClientError.notSignedIn }
         guard !isSyncing else {
             return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: false)
         }
@@ -176,7 +210,7 @@ public enum BacklotPlaybillSync {
                 if let activityCount = status.activityCount, activityCount > 0 {
                     let localCount = PlaybillStore.rawDatabase().activities.count
                     if localCount == 0 {
-                        throw BacklotClientError.serverMessage(
+                        throw KinemaClientError.serverMessage(
                             "Cloud Playbill is available but did not load into this device."
                         )
                     }
@@ -248,7 +282,17 @@ public enum BacklotPlaybillSync {
     }
 
     private static func loadStrings(_ key: String) -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        if let values = UserDefaults.standard.stringArray(forKey: key) {
+            return Set(values)
+        }
+        guard let legacy = legacyKey(for: key),
+              let values = UserDefaults.standard.stringArray(forKey: legacy) else {
+            return []
+        }
+        let result = Set(values)
+        persistStrings(result, key: key)
+        UserDefaults.standard.removeObject(forKey: legacy)
+        return result
     }
 
     private static func persistStrings(_ values: Set<String>, key: String) {
@@ -302,7 +346,7 @@ public enum BacklotPlaybillSync {
         changedKey: String,
         deleteKey: String
     ) {
-        guard BacklotAuthStore.isSignedIn else { return }
+        guard KinemaAuthStore.isSignedIn else { return }
         loadPersistedQueues()
         deletes.remove(id)
         persistStrings(deletes, key: deleteKey)
@@ -318,7 +362,7 @@ public enum BacklotPlaybillSync {
         changedKey: String,
         deleteKey: String
     ) {
-        guard BacklotAuthStore.isSignedIn else { return }
+        guard KinemaAuthStore.isSignedIn else { return }
         loadPersistedQueues()
         changed.remove(id)
         persistStrings(changed, key: changedKey)
@@ -587,7 +631,7 @@ public enum BacklotPlaybillSync {
         }
         try await pull(
             path: "api/playbill/pending/",
-            extraQueryItems: [URLQueryItem(name: "deviceKey", value: BacklotAuthStore.deviceID)]
+            extraQueryItems: [URLQueryItem(name: "deviceKey", value: KinemaAuthStore.deviceID)]
         ) {
             try PlaybillStore.applyRemotePending($0)
         }
@@ -630,7 +674,7 @@ public enum BacklotPlaybillSync {
                 items.append(URLQueryItem(name: "cursor", value: cursor))
             }
             items.append(contentsOf: extraQueryItems)
-            let json = try await BacklotHTTPClient.getJSON(path: path, queryItems: items)
+            let json = try await KinemaHTTPClient.getJSON(path: path, queryItems: items)
             if let t = json["serverTime"] as? String {
                 serverTime = t
             }
@@ -649,7 +693,7 @@ public enum BacklotPlaybillSync {
     // MARK: - Push (pending only)
 
     private static func scheduleFlush() {
-        guard BacklotAuthStore.isSignedIn else { return }
+        guard KinemaAuthStore.isSignedIn else { return }
         loadPersistedQueues()
         guard hasPendingQueues() else { return }
         pushTask?.cancel()
@@ -665,7 +709,7 @@ public enum BacklotPlaybillSync {
     }
 
     private static func enqueueRecentLocalActivitiesForPush() {
-        guard BacklotAuthStore.isSignedIn else { return }
+        guard KinemaAuthStore.isSignedIn else { return }
         let weekAgo = Date().addingTimeInterval(-7 * 24 * 60 * 60)
         let recent = PlaybillStore.rawDatabase().activities.filter { $0.watchedAt >= weekAgo }
         guard !recent.isEmpty else { return }
@@ -910,7 +954,7 @@ public enum BacklotPlaybillSync {
                 break
             }
             let body = try JSONSerialization.data(withJSONObject: ["resources": resources])
-            let json = try await BacklotHTTPClient.postJSON(
+            let json = try await KinemaHTTPClient.postJSON(
                 path: "api/playbill/sync/push/",
                 body: body
             )
@@ -938,7 +982,7 @@ public enum BacklotPlaybillSync {
 
     private static func fetchStatus(includeCounts: Bool) async throws -> Status {
         let path = includeCounts ? "api/playbill/status/" : "api/playbill/sync/"
-        let json = try await BacklotHTTPClient.getJSON(path: path)
+        let json = try await KinemaHTTPClient.getJSON(path: path)
         let rev = json["serverRevision"] as? Int ?? 0
         var activityCount: Int?
         if let counts = json["counts"] as? [String: Any] {

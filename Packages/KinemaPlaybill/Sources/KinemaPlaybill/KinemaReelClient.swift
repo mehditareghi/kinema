@@ -1,8 +1,8 @@
 import Foundation
 
-/// Fetches My Reel overview + period from Backlot, with independent caches.
+/// Fetches My Reel overview + period from Kinema, with independent caches.
 @MainActor
-public enum BacklotReelClient {
+public enum KinemaReelClient {
     public enum Source: String, Sendable {
         case network
         case cache
@@ -15,9 +15,9 @@ public enum BacklotReelClient {
 
         public var errorDescription: String? {
             switch self {
-            case .notSignedIn: return "Sign in to Backlot to load My Reel."
-            case .networkUnavailable: return "Can't reach Backlot right now."
-            case .decodingFailed: return "Backlot returned an unexpected reel payload."
+            case .notSignedIn: return "Sign in to Kinema to load My Reel."
+            case .networkUnavailable: return "Can't reach Kinema right now."
+            case .decodingFailed: return "Kinema returned an unexpected reel payload."
             }
         }
     }
@@ -25,7 +25,7 @@ public enum BacklotReelClient {
     // MARK: - Overview
 
     public static func loadOverview(forceNetwork: Bool = false) async throws -> (PlaybillReelOverview, Source) {
-        if BacklotAuthStore.isSignedIn {
+        if KinemaAuthStore.isSignedIn {
             do {
                 let value = try await fetchOverview()
                 try? writeOverviewCache(value)
@@ -45,7 +45,7 @@ public enum BacklotReelClient {
     }
 
     public static func fetchOverview() async throws -> PlaybillReelOverview {
-        let data = try await BacklotHTTPClient.requestData(
+        let data = try await KinemaHTTPClient.requestData(
             method: "GET",
             path: "api/playbill/reel/overview/",
             queryItems: [],
@@ -64,7 +64,7 @@ public enum BacklotReelClient {
         range: PlaybillReelRange,
         forceNetwork: Bool = false
     ) async throws -> (PlaybillReelPeriod, Source) {
-        if BacklotAuthStore.isSignedIn {
+        if KinemaAuthStore.isSignedIn {
             do {
                 let value = try await fetchPeriod(range: range)
                 try? writePeriodCache(value, range: range)
@@ -84,7 +84,7 @@ public enum BacklotReelClient {
     }
 
     public static func fetchPeriod(range: PlaybillReelRange) async throws -> PlaybillReelPeriod {
-        let data = try await BacklotHTTPClient.requestData(
+        let data = try await KinemaHTTPClient.requestData(
             method: "GET",
             path: "api/playbill/reel/period/",
             queryItems: [URLQueryItem(name: "range", value: range.rawValue)],
@@ -128,7 +128,7 @@ public enum BacklotReelClient {
     }
 
     private static func mapError(_ error: Error) -> Error {
-        if let client = error as? BacklotClientError {
+        if let client = error as? KinemaClientError {
             switch client {
             case .notSignedIn: return LoadError.notSignedIn
             case .networkUnavailable: return LoadError.networkUnavailable

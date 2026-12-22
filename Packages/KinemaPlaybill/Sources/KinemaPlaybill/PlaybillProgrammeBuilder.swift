@@ -1,6 +1,6 @@
 import Foundation
 
-/// Loads Up Next from Backlot (ranked). Merges local-only ready shows so
+/// Loads Up Next from Kinema (ranked). Merges local-only ready shows so
 /// missing server snapshots never make an episode flash then vanish, and keeps
 /// locally-watched progress ahead of a stale server payload.
 @MainActor
@@ -15,18 +15,18 @@ public enum PlaybillProgrammeBuilder {
     public static func load(
         continuingDays: Int = defaultContinuingDays,
         forceNetwork: Bool = false
-    ) async -> (payload: PlaybillProgrammePayload, source: BacklotProgrammeClient.Source) {
+    ) async -> (payload: PlaybillProgrammePayload, source: KinemaProgrammeClient.Source) {
         let local = buildLocal(continuingDays: continuingDays)
-        if BacklotAuthStore.isSignedIn {
+        if KinemaAuthStore.isSignedIn {
             do {
-                let (payload, source) = try await BacklotProgrammeClient.load(
+                let (payload, source) = try await KinemaProgrammeClient.load(
                     continuingDays: continuingDays,
                     forceNetwork: forceNetwork
                 )
                 return (merge(server: payload, local: local), source)
             } catch {
                 if !local.sections.isEmpty { return (local, .cache) }
-                if let cached = BacklotProgrammeClient.cached() {
+                if let cached = KinemaProgrammeClient.cached() {
                     return (merge(server: cached, local: local), .cache)
                 }
                 return (local, .cache)
@@ -35,7 +35,7 @@ public enum PlaybillProgrammeBuilder {
         return (local, .cache)
     }
 
-    /// Prefer Backlot order, but reconcile with local facts: if the server still
+    /// Prefer Kinema order, but reconcile with local facts: if the server still
     /// points at an episode we already watched locally, swap in the local next
     /// episode (or drop the card when nothing is left). Keeps local-only ready
     /// items the server omitted (usually cold snapshots).
@@ -135,7 +135,7 @@ public enum PlaybillProgrammeBuilder {
         PlaybillShowProgress.watchedEpisodeIDs(for: showID).contains(episodeID)
     }
 
-    /// Offline / unsigned-in mirror of Backlot grouping and ranking.
+    /// Offline / unsigned-in mirror of Kinema grouping and ranking.
     public static func buildLocal(continuingDays: Int = defaultContinuingDays) -> PlaybillProgrammePayload {
         let now = Date()
         let cutoff = now.addingTimeInterval(-TimeInterval(continuingDays) * 24 * 60 * 60)
@@ -214,7 +214,7 @@ public enum PlaybillProgrammeBuilder {
         return PlaybillProgrammePayload(continuingDays: continuingDays, sections: sections)
     }
 
-    /// Mirrors Backlot `programme_service._rank_score` so offline order matches.
+    /// Mirrors Kinema `programme_service._rank_score` so offline order matches.
     public static func rankScore(
         lastWatched: Date?,
         watchedCount: Int,

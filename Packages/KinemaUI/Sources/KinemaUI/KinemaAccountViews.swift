@@ -1,9 +1,9 @@
 import SwiftUI
 import KinemaPlaybill
 
-/// Sign-in / create-account for Backlot (email + password).
+/// Sign-in / create-account for Kinema (email + password).
 /// Tokens live in Application Support — not iCloud Keychain.
-struct BacklotSignInForm: View {
+struct KinemaSignInForm: View {
     var onChanged: (() -> Void)?
 
     @State private var mode: Mode = .signIn
@@ -11,8 +11,8 @@ struct BacklotSignInForm: View {
     @State private var password = ""
     @State private var isBusy = false
     @State private var errorMessage: String?
-    @State private var signedIn = BacklotAuthStore.isSignedIn
-    @State private var signedInEmail = BacklotAuthStore.email
+    @State private var signedIn = KinemaAuthStore.isSignedIn
+    @State private var signedInEmail = KinemaAuthStore.email
     @FocusState private var focusedField: Field?
 
     private enum Mode {
@@ -50,7 +50,7 @@ struct BacklotSignInForm: View {
     @ViewBuilder
     private var signedInContent: some View {
         Label(
-            "\(KinemaCopy.playbillBacklotSignedInAs) \(signedInEmail)",
+            "\(KinemaCopy.playbillKinemaSignedInAs) \(signedInEmail)",
             systemImage: "checkmark.circle.fill"
         )
         .font(KinemaType.label)
@@ -62,7 +62,7 @@ struct BacklotSignInForm: View {
             .fixedSize(horizontal: false, vertical: true)
 
         Button(role: .destructive, action: signOut) {
-            KinemaComposerButtonLabel(KinemaCopy.playbillBacklotSignOut, systemImage: "rectangle.portrait.and.arrow.right")
+            KinemaComposerButtonLabel(KinemaCopy.playbillKinemaSignOut, systemImage: "rectangle.portrait.and.arrow.right")
         }
         .buttonStyle(.bordered)
         .kinemaComposerButtonStyle()
@@ -70,19 +70,19 @@ struct BacklotSignInForm: View {
 
     @ViewBuilder
     private var signInContent: some View {
-        Text(KinemaCopy.playbillBacklotHint)
+        Text(KinemaCopy.playbillKinemaHint)
             .font(KinemaType.metadata)
             .foregroundStyle(KinemaTheme.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
 
         Picker("Mode", selection: $mode) {
-            Text(KinemaCopy.playbillBacklotSignIn).tag(Mode.signIn)
-            Text(KinemaCopy.playbillBacklotCreateAccount).tag(Mode.register)
+            Text(KinemaCopy.playbillKinemaSignIn).tag(Mode.signIn)
+            Text(KinemaCopy.playbillKinemaCreateAccount).tag(Mode.register)
         }
         .pickerStyle(.segmented)
 
-        field(title: KinemaCopy.playbillBacklotEmail, text: $email, field: .email, isSecure: false)
-        field(title: KinemaCopy.playbillBacklotPassword, text: $password, field: .password, isSecure: true)
+        field(title: KinemaCopy.playbillKinemaEmail, text: $email, field: .email, isSecure: false)
+        field(title: KinemaCopy.playbillKinemaPassword, text: $password, field: .password, isSecure: true)
 
         Button(action: submit) {
             if isBusy {
@@ -90,7 +90,7 @@ struct BacklotSignInForm: View {
                     .controlSize(.small)
             } else {
                 KinemaComposerButtonLabel(
-                    mode == .signIn ? KinemaCopy.playbillBacklotSignIn : KinemaCopy.playbillBacklotCreateAccount,
+                    mode == .signIn ? KinemaCopy.playbillKinemaSignIn : KinemaCopy.playbillKinemaCreateAccount,
                     systemImage: mode == .signIn ? "person.crop.circle.badge.checkmark" : "person.badge.plus"
                 )
             }
@@ -139,8 +139,8 @@ struct BacklotSignInForm: View {
     }
 
     private func refreshState() {
-        signedIn = BacklotAuthStore.isSignedIn
-        signedInEmail = BacklotAuthStore.email
+        signedIn = KinemaAuthStore.isSignedIn
+        signedInEmail = KinemaAuthStore.email
         if email.isEmpty {
             email = signedInEmail
         }
@@ -153,16 +153,16 @@ struct BacklotSignInForm: View {
             do {
                 switch mode {
                 case .signIn:
-                    try await BacklotAuthStore.signIn(email: email, password: password)
+                    try await KinemaAuthStore.signIn(email: email, password: password)
                 case .register:
-                    try await BacklotAuthStore.register(email: email, password: password)
+                    try await KinemaAuthStore.register(email: email, password: password)
                 }
                 password = ""
                 refreshState()
                 onChanged?()
                 isBusy = false
                 // Hydrate Playbill in the background — never block sign-in on full sync.
-                BacklotPlaybillSync.syncInBackground()
+                KinemaPlaybillSync.syncInBackground()
             } catch {
                 errorMessage = error.localizedDescription
                 isBusy = false
@@ -171,14 +171,14 @@ struct BacklotSignInForm: View {
     }
 
     private func signOut() {
-        BacklotAuthStore.signOut()
+        KinemaAuthStore.signOut()
         password = ""
         refreshState()
         onChanged?()
     }
 }
 
-struct BacklotAccountCard: View {
+struct KinemaAccountCard: View {
     var showsPreferencesLink: Bool = true
     var onChanged: (() -> Void)?
     var onOpenPreferences: (() -> Void)?
@@ -190,7 +190,7 @@ struct BacklotAccountCard: View {
                 .foregroundStyle(KinemaTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
-            BacklotSignInForm(onChanged: onChanged)
+            KinemaSignInForm(onChanged: onChanged)
 
             if showsPreferencesLink, let onOpenPreferences {
                 Button(action: onOpenPreferences) {

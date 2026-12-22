@@ -2756,10 +2756,6 @@ struct PlaybillAddSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    if result.tmdbID > 0 {
-                        PlaybillWhereToWatchSection(tmdbID: result.tmdbID, kind: result.kind)
-                    }
-
                     if alreadyInPlaybill {
                         existingStateBlock
                     } else if !isSeries {

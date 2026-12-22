@@ -20,32 +20,6 @@ public struct TMDBEpisodeSummary: Sendable {
     public let stillPath: String?
 }
 
-public struct WatchProvider: Sendable, Hashable, Identifiable {
-    public let providerID: Int
-    public let providerName: String
-    public let logoPath: String?
-    public let displayPriority: Int
-
-    public var id: Int { providerID }
-}
-
-public struct WatchAvailability: Sendable {
-    public let kind: String
-    public let tmdbID: Int
-    public let region: String
-    public let link: URL?
-    public let attribution: String
-    public let flatrate: [WatchProvider]
-    public let free: [WatchProvider]
-    public let ads: [WatchProvider]
-    public let rent: [WatchProvider]
-    public let buy: [WatchProvider]
-
-    public var isEmpty: Bool {
-        flatrate.isEmpty && free.isEmpty && ads.isEmpty && rent.isEmpty && buy.isEmpty
-    }
-}
-
 public enum TMDBClientError: Error, LocalizedError {
     case missingAPIKey
     case invalidResponse
@@ -76,11 +50,6 @@ public enum TMDBClient {
     public static func posterURL(path: String?, size: TMDBImageSize = .posterW500) -> URL? {
         guard let path, !path.isEmpty else { return nil }
         return URL(string: "https://image.tmdb.org/t/p/\(size.rawValue)\(path)")
-    }
-
-    public static func providerLogoURL(path: String?) -> URL? {
-        guard let path, !path.isEmpty else { return nil }
-        return URL(string: "https://image.tmdb.org/t/p/w154\(path)")
     }
 
     public static func search(query: String) async throws -> [PlaybillSearchResult] {
@@ -142,32 +111,6 @@ public enum TMDBClient {
             )
         }
         .sorted { $0.episodeNumber < $1.episodeNumber }
-    }
-
-    public static func fetchWatchProviders(
-        tmdbID: Int,
-        kind: PlaybillMediaKind,
-        region: String
-    ) async throws -> WatchAvailability {
-        let path = kind == .movie
-            ? "api/tmdb/movies/\(tmdbID)/watch-providers/"
-            : "api/tmdb/tv/\(tmdbID)/watch-providers/"
-        let json = try await kinemaGET(
-            path,
-            queryItems: [URLQueryItem(name: "region", value: region.uppercased())]
-        )
-        return WatchAvailability(
-            kind: json["kind"] as? String ?? (kind == .movie ? "movie" : "tv"),
-            tmdbID: json["tmdbID"] as? Int ?? tmdbID,
-            region: json["region"] as? String ?? region.uppercased(),
-            link: externalURL(json["link"]),
-            attribution: json["attribution"] as? String ?? "JustWatch",
-            flatrate: watchProviders(from: json["flatrate"]),
-            free: watchProviders(from: json["free"]),
-            ads: watchProviders(from: json["ads"]),
-            rent: watchProviders(from: json["rent"]),
-            buy: watchProviders(from: json["buy"])
-        )
     }
 
     public static func catalogEntry(from result: PlaybillSearchResult) async throws -> CatalogEntry {
@@ -342,30 +285,6 @@ public enum TMDBClient {
             lastAiredEpisodeNumber: json["lastAiredEpisodeNumber"] as? Int,
             lastEpisodeAirDate: dateFromString(json["lastEpisodeAirDate"] as? String)
         )
-    }
-
-    private static func watchProviders(from value: Any?) -> [WatchProvider] {
-        guard let rows = value as? [[String: Any]] else { return [] }
-        return rows.compactMap { row in
-            guard let providerID = row["providerID"] as? Int,
-                  let providerName = row["providerName"] as? String
-            else { return nil }
-            return WatchProvider(
-                providerID: providerID,
-                providerName: providerName,
-                logoPath: row["logoPath"] as? String,
-                displayPriority: row["displayPriority"] as? Int ?? 0
-            )
-        }
-    }
-
-    private static func externalURL(_ value: Any?) -> URL? {
-        guard let raw = value as? String,
-              let url = URL(string: raw),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http"
-        else { return nil }
-        return url
     }
 
     private static func dateFromString(_ value: String?) -> Date? {

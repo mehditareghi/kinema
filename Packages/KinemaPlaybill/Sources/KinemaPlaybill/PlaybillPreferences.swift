@@ -7,7 +7,6 @@ public enum PlaybillPreferencesStore {
     private static let completionThresholdKey = "playbill.completionThreshold"
     private static let scrobbleStreamsKey = "playbill.scrobbleStreams"
     private static let episodeAirAlertsKey = "playbill.episodeAirAlerts"
-    public static let watchRegionKey = "playbill.watchRegion"
 
     /// Legacy device TMDB key — cleared after Kinema sign-in. Kept only for migration cleanup.
     public static var tmdbAPIKey: String {
@@ -56,29 +55,5 @@ public enum PlaybillPreferencesStore {
     public static var episodeAirAlertsEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: episodeAirAlertsKey) }
         set { UserDefaults.standard.set(newValue, forKey: episodeAirAlertsKey) }
-    }
-
-    /// User-selected ISO country code override for streaming availability ("US", "GB", …).
-    public static var watchRegionOverride: String {
-        get { UserDefaults.standard.string(forKey: watchRegionKey) ?? "" }
-        set {
-            let code = newValue.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            if code.count == 2, code.allSatisfy(\.isLetter) {
-                UserDefaults.standard.set(code, forKey: watchRegionKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: watchRegionKey)
-            }
-        }
-    }
-
-    /// Device region fallback when the user has not chosen an explicit region.
-    public static var deviceWatchRegion: String {
-        let code = (Locale.current.region?.identifier ?? "US").uppercased()
-        return code.count == 2 && code.allSatisfy(\.isLetter) ? code : "US"
-    }
-
-    public static var effectiveWatchRegion: String {
-        let override = watchRegionOverride
-        return override.isEmpty ? deviceWatchRegion : override
     }
 }

@@ -26,6 +26,7 @@ public enum PlaybillStore {
         var db = load()
         db.showMetadataSnapshots[snapshot.showTargetID] = snapshot
         save(db)
+        BacklotPlaybillSync.noteSnapshotChanged(snapshot.showTargetID)
     }
 
     public static func pendingWatchResolutions() -> [PendingWatchResolution] {
@@ -62,6 +63,7 @@ public enum PlaybillStore {
         )
         db.pendingWatchResolutions.append(pending)
         save(db)
+        BacklotPlaybillSync.notePendingResolutionChanged(pending.id)
         EventBus.shared.emit(.playbillUpdated)
         return pending
     }
@@ -73,6 +75,7 @@ public enum PlaybillStore {
         db.pendingWatchResolutions[index].lastAttemptAt = Date()
         db.pendingWatchResolutions[index].lastError = error
         save(db)
+        BacklotPlaybillSync.notePendingResolutionChanged(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -82,6 +85,7 @@ public enum PlaybillStore {
         db.pendingWatchResolutions.removeAll { $0.id == id }
         guard db.pendingWatchResolutions.count != oldCount else { return }
         save(db)
+        BacklotPlaybillSync.notePendingResolutionRemoved(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -120,18 +124,29 @@ public enum PlaybillStore {
         db.trackedShows.removeAll { $0.targetID == targetID }
         let tracked = TrackedShow(targetID: targetID, status: resolvedStatus)
         db.trackedShows.append(tracked)
+        var removedItemIDs: [UUID] = []
+        var addedItemIDs: [UUID] = []
         if let trackingListID = db.lists.first(where: { $0.systemKind == .tracking })?.id {
+            removedItemIDs += db.listItems
+                .filter { $0.listID == trackingListID && $0.targetID == targetID }
+                .map(\.id)
             db.listItems.removeAll { $0.listID == trackingListID && $0.targetID == targetID }
-            db.listItems.append(PlaybillListItem(listID: trackingListID, targetID: targetID))
+            let item = PlaybillListItem(listID: trackingListID, targetID: targetID)
+            db.listItems.append(item)
+            addedItemIDs.append(item.id)
         }
         if resolvedStatus == .planToWatch,
            let watchlistID = db.lists.first(where: { $0.systemKind == .watchlist })?.id,
            !db.listItems.contains(where: { $0.listID == watchlistID && $0.targetID == targetID }) {
-            db.listItems.append(PlaybillListItem(listID: watchlistID, targetID: targetID))
+            let item = PlaybillListItem(listID: watchlistID, targetID: targetID)
+            db.listItems.append(item)
+            addedItemIDs.append(item.id)
         }
         save(db)
         BacklotPlaybillSync.noteTrackedChanged(targetID)
         BacklotPlaybillSync.noteCatalogChanged(targetID)
+        for id in removedItemIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
+        for id in addedItemIDs { BacklotPlaybillSync.noteListItemChanged(id) }
         rememberShow(showKey: MediaSeriesOrganizer.showKey(forTitle: entry.title), tmdbShowID: entry.tmdbID)
         PlaybillLibraryResolver.indexLibraryMedia(forShowTargetID: targetID)
         EventBus.shared.emit(.playbillUpdated)
@@ -142,11 +157,17 @@ public enum PlaybillStore {
         var db = load()
         let had = db.trackedShows.contains { $0.targetID == targetID }
         db.trackedShows.removeAll { $0.targetID == targetID }
+        var removedItemIDs: [UUID] = []
         if let trackingListID = db.lists.first(where: { $0.systemKind == .tracking })?.id {
+            removedItemIDs = db.listItems
+                .filter { $0.listID == trackingListID && $0.targetID == targetID }
+                .map(\.id)
             db.listItems.removeAll { $0.listID == trackingListID && $0.targetID == targetID }
         }
-        guard had else { return }
+        guard had || !removedItemIDs.isEmpty else { return }
         save(db)
+        if had { BacklotPlaybillSync.noteTrackedRemoved(targetID) }
+        for id in removedItemIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -157,14 +178,22 @@ public enum PlaybillStore {
     ) {
         var db = load()
         guard let index = db.trackedShows.firstIndex(where: { $0.targetID == targetID }) else { return }
-        var changed = db.trackedShows[index].status != status
+        let statusChanged = db.trackedShows[index].status != status
+        var changed = statusChanged
         db.trackedShows[index].status = status
+        var removedItemIDs: [UUID] = []
+        var addedItemIDs: [UUID] = []
         if let watchlistID = db.lists.first(where: { $0.systemKind == .watchlist })?.id {
             let hasItem = db.listItems.contains { $0.listID == watchlistID && $0.targetID == targetID }
             if status == .planToWatch, !hasItem {
-                db.listItems.append(PlaybillListItem(listID: watchlistID, targetID: targetID))
+                let item = PlaybillListItem(listID: watchlistID, targetID: targetID)
+                db.listItems.append(item)
+                addedItemIDs.append(item.id)
                 changed = true
             } else if status != .planToWatch, hasItem {
+                removedItemIDs = db.listItems
+                    .filter { $0.listID == watchlistID && $0.targetID == targetID }
+                    .map(\.id)
                 db.listItems.removeAll { $0.listID == watchlistID && $0.targetID == targetID }
                 changed = true
             }
@@ -172,6 +201,9 @@ public enum PlaybillStore {
         guard changed else { return }
         // Status-only writes must not rebuild watched-episode indexes or rescan watchlist.
         save(db, invalidateDerivedCaches: false, pruneWatchlist: false)
+        if statusChanged { BacklotPlaybillSync.noteTrackedChanged(targetID) }
+        for id in removedItemIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
+        for id in addedItemIDs { BacklotPlaybillSync.noteListItemChanged(id) }
         if notify {
             EventBus.shared.emit(.playbillUpdated)
         }
@@ -182,6 +214,7 @@ public enum PlaybillStore {
     public static func demoteIncompleteCompletedShows(notify: Bool = true) -> Int {
         var db = load()
         var demoted = 0
+        var demotedTargetIDs: [String] = []
         for index in db.trackedShows.indices {
             guard db.trackedShows[index].status == .completed else { continue }
             let targetID = db.trackedShows[index].targetID
@@ -198,10 +231,12 @@ public enum PlaybillStore {
                 || watched < required
             guard shouldDemote else { continue }
             db.trackedShows[index].status = .watching
+            demotedTargetIDs.append(targetID)
             demoted += 1
         }
         guard demoted > 0 else { return 0 }
         save(db, invalidateDerivedCaches: false, pruneWatchlist: false)
+        for targetID in demotedTargetIDs { BacklotPlaybillSync.noteTrackedChanged(targetID) }
         if notify {
             EventBus.shared.emit(.playbillUpdated)
         }
@@ -321,6 +356,7 @@ public enum PlaybillStore {
         let list = PlaybillList(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
         db.lists.append(list)
         save(db)
+        BacklotPlaybillSync.noteListChanged(list.id)
         EventBus.shared.emit(.playbillUpdated)
         return list
     }
@@ -332,6 +368,7 @@ public enum PlaybillStore {
         db.lists[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         db.lists[index].updatedAt = Date()
         save(db)
+        BacklotPlaybillSync.noteListChanged(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -341,6 +378,7 @@ public enum PlaybillStore {
         db.lists.removeAll { $0.id == id }
         db.listItems.removeAll { $0.listID == id }
         save(db)
+        BacklotPlaybillSync.noteListRemoved(id)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -358,19 +396,23 @@ public enum PlaybillStore {
             db.lists[index].updatedAt = Date()
         }
         save(db)
+        BacklotPlaybillSync.noteListItemChanged(item.id)
         EventBus.shared.emit(.playbillUpdated)
         return item
     }
 
     public static func removeFromList(listID: UUID, targetID: String) {
         var db = load()
-        let original = db.listItems.count
+        let removedIDs = db.listItems
+            .filter { $0.listID == listID && $0.targetID == targetID }
+            .map(\.id)
+        guard !removedIDs.isEmpty else { return }
         db.listItems.removeAll { $0.listID == listID && $0.targetID == targetID }
-        guard db.listItems.count != original else { return }
         if let index = db.lists.firstIndex(where: { $0.id == listID }) {
             db.lists[index].updatedAt = Date()
         }
         save(db)
+        for id in removedIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -640,14 +682,19 @@ public enum PlaybillStore {
     @discardableResult
     public static func removeAutomaticMediaLink(mediaID: String, targetID: String? = nil) -> Bool {
         var db = load()
-        let originalCount = db.mediaLinks.count
+        let removedIDs = db.mediaLinks.filter { link in
+            link.mediaID == mediaID
+                && !link.confirmedByUser
+                && (targetID == nil || link.targetID == targetID)
+        }.map(\.id)
+        guard !removedIDs.isEmpty else { return false }
         db.mediaLinks.removeAll { link in
             link.mediaID == mediaID
                 && !link.confirmedByUser
                 && (targetID == nil || link.targetID == targetID)
         }
-        guard db.mediaLinks.count != originalCount else { return false }
         save(db)
+        for id in removedIDs { BacklotPlaybillSync.noteMediaLinkRemoved(id) }
         EventBus.shared.emit(.playbillUpdated)
         return true
     }
@@ -671,6 +718,7 @@ public enum PlaybillStore {
         db.activities[index].watchedAt = watchedAt
         let targetID = db.activities[index].targetID
         save(db)
+        BacklotPlaybillSync.noteActivityChanged(id)
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
         return true
@@ -863,14 +911,19 @@ public enum PlaybillStore {
     private static func consumeWatchLaterAndStartSeries(for entry: CatalogEntry, in db: inout PlaybillDatabase) {
         let owningTargetID = entry.parentShowID ?? entry.id
         if let watchlistID = db.lists.first(where: { $0.systemKind == .watchlist })?.id {
+            let removedIDs = db.listItems
+                .filter { $0.listID == watchlistID && ($0.targetID == entry.id || $0.targetID == owningTargetID) }
+                .map(\.id)
             db.listItems.removeAll {
                 $0.listID == watchlistID && ($0.targetID == entry.id || $0.targetID == owningTargetID)
             }
+            for id in removedIDs { BacklotPlaybillSync.noteListItemRemoved(id) }
         }
         if let parentID = entry.parentShowID,
            let index = db.trackedShows.firstIndex(where: { $0.targetID == parentID }),
            db.trackedShows[index].status == .planToWatch {
             db.trackedShows[index].status = .watching
+            BacklotPlaybillSync.noteTrackedChanged(parentID)
         }
     }
 
@@ -1019,6 +1072,9 @@ public enum PlaybillStore {
         for activity in removedActivities {
             BacklotPlaybillSync.noteActivityRemoved(activity.id)
         }
+        if !removedProgress.isEmpty {
+            BacklotPlaybillSync.noteResumeRemoved(targetID)
+        }
         EventBus.shared.emit(.playbillUpdated)
         MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
         return snapshot
@@ -1053,6 +1109,9 @@ public enum PlaybillStore {
         for activity in removedActivities {
             BacklotPlaybillSync.noteActivityRemoved(activity.id)
         }
+        for targetID in removedProgress.keys {
+            BacklotPlaybillSync.noteResumeRemoved(targetID)
+        }
         EventBus.shared.emit(.playbillUpdated)
         for targetID in targetIDs {
             MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
@@ -1084,6 +1143,9 @@ public enum PlaybillStore {
         for activity in snapshot.activities {
             BacklotPlaybillSync.noteActivityChanged(activity.id)
         }
+        for targetID in snapshot.playbackProgress.keys {
+            BacklotPlaybillSync.noteResumeChanged(targetID)
+        }
         EventBus.shared.emit(.playbillUpdated)
         for targetID in targetIDs {
             MediaWatchCoordinator.syncAfterPlaybillActivityChange(targetID: targetID)
@@ -1111,6 +1173,8 @@ public enum PlaybillStore {
         guard !links.isEmpty else { return }
         var db = load()
         var changed = false
+        var removedIDs: [UUID] = []
+        var addedIDs: [UUID] = []
         for link in links {
             let existing = db.mediaLinks.first { $0.mediaID == link.mediaID }
             if existing?.targetID == link.targetID,
@@ -1118,17 +1182,22 @@ public enum PlaybillStore {
                existing?.confirmedByUser == link.confirmedByUser {
                 continue
             }
+            removedIDs += db.mediaLinks.filter { $0.mediaID == link.mediaID }.map(\.id)
             db.mediaLinks.removeAll { $0.mediaID == link.mediaID }
-            db.mediaLinks.append(MediaLink(
+            let replacement = MediaLink(
                 mediaID: link.mediaID,
                 targetID: link.targetID,
                 matchConfidence: link.confidence,
                 confirmedByUser: link.confirmedByUser
-            ))
+            )
+            db.mediaLinks.append(replacement)
+            addedIDs.append(replacement.id)
             changed = true
         }
         guard changed else { return }
         save(db)
+        for id in removedIDs { BacklotPlaybillSync.noteMediaLinkRemoved(id) }
+        for id in addedIDs { BacklotPlaybillSync.noteMediaLinkChanged(id) }
         for link in links {
             MediaWatchCoordinator.backfillPlaybillProgress(forMediaID: link.mediaID, targetID: link.targetID)
         }
@@ -1149,6 +1218,7 @@ public enum PlaybillStore {
             confirmedAt: Date()
         ))
         save(db)
+        BacklotPlaybillSync.noteMemoryChanged(showKey)
     }
 
     public static func statistics() -> PlaybillStatistics {
@@ -1314,13 +1384,13 @@ public enum PlaybillStore {
 
         ensureSystemLists(in: &db)
         _ = repairWatchedSeriesTracking(in: &db)
-        save(db)
+        save(db, notifyRemote: false)
         EventBus.shared.emit(.playbillUpdated)
         return added
     }
 
     public static func replaceDatabase(_ database: PlaybillDatabase) {
-        save(database)
+        save(database, notifyRemote: false)
         EventBus.shared.emit(.playbillUpdated)
     }
 
@@ -1367,16 +1437,26 @@ public enum PlaybillStore {
         let items: [CatalogEntry] = try decodeArray(results)
         guard !items.isEmpty else { return 0 }
         var db = load()
+        var changed = 0
         for entry in items {
-            if let existing = db.catalog[entry.id] {
-                db.catalog[entry.id] = mergeCatalogEntry(existing: existing, incoming: entry)
-            } else {
-                db.catalog[entry.id] = entry
+            if entry.deletedAt != nil {
+                if db.catalog.removeValue(forKey: entry.id) != nil { changed += 1 }
+                continue
             }
+            var live = entry
+            live.deletedAt = nil
+            if let existing = db.catalog[live.id] {
+                db.catalog[live.id] = mergeCatalogEntry(existing: existing, incoming: live)
+            } else {
+                db.catalog[live.id] = live
+            }
+            changed += 1
         }
-        save(db, notifyRemote: false)
-        EventBus.shared.emit(.playbillUpdated)
-        return items.count
+        if changed > 0 {
+            save(db, notifyRemote: false)
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return changed
     }
 
     @discardableResult
@@ -1384,12 +1464,24 @@ public enum PlaybillStore {
         let items: [TrackedShow] = try decodeArray(results)
         guard !items.isEmpty else { return 0 }
         var db = load()
-        var byID = Dictionary(uniqueKeysWithValues: db.trackedShows.map { ($0.targetID, $0) })
-        for item in items { byID[item.targetID] = item }
-        db.trackedShows = Array(byID.values)
-        save(db, notifyRemote: false)
-        EventBus.shared.emit(.playbillUpdated)
-        return items.count
+        var byID = Dictionary(db.trackedShows.map { ($0.targetID, $0) }, uniquingKeysWith: { _, new in new })
+        var changed = 0
+        for item in items {
+            if item.deletedAt != nil {
+                if byID.removeValue(forKey: item.targetID) != nil { changed += 1 }
+                continue
+            }
+            var live = item
+            live.deletedAt = nil
+            byID[live.targetID] = live
+            changed += 1
+        }
+        if changed > 0 {
+            db.trackedShows = Array(byID.values)
+            save(db, notifyRemote: false)
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return changed
     }
 
     @discardableResult
@@ -1397,13 +1489,38 @@ public enum PlaybillStore {
         let items: [PlaybillList] = try decodeArray(results)
         guard !items.isEmpty else { return 0 }
         var db = load()
-        var byID = Dictionary(uniqueKeysWithValues: db.lists.map { ($0.id, $0) })
-        for item in items { byID[item.id] = item }
+        var byID = Dictionary(db.lists.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        var changed = 0
+        for item in items {
+            if item.deletedAt != nil {
+                if byID.removeValue(forKey: item.id) != nil { changed += 1 }
+                let itemsBefore = db.listItems.count
+                db.listItems.removeAll { $0.listID == item.id }
+                if db.listItems.count != itemsBefore { changed += 1 }
+                continue
+            }
+            var live = item
+            live.deletedAt = nil
+            // Fresh installs create local system lists with random UUIDs.
+            // Reconcile them with the server's canonical list id.
+            if let kind = live.systemKind,
+               let local = byID.values.first(where: { $0.systemKind == kind && $0.id != live.id }) {
+                let oldID = local.id
+                byID.removeValue(forKey: oldID)
+                for index in db.listItems.indices where db.listItems[index].listID == oldID {
+                    db.listItems[index].listID = live.id
+                }
+            }
+            byID[live.id] = live
+            changed += 1
+        }
         db.lists = Array(byID.values)
         ensureSystemLists(in: &db)
-        save(db, notifyRemote: false)
-        EventBus.shared.emit(.playbillUpdated)
-        return items.count
+        if changed > 0 {
+            save(db, notifyRemote: false)
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return changed
     }
 
     @discardableResult
@@ -1411,12 +1528,24 @@ public enum PlaybillStore {
         let items: [PlaybillListItem] = try decodeArray(results)
         guard !items.isEmpty else { return 0 }
         var db = load()
-        var byID = Dictionary(uniqueKeysWithValues: db.listItems.map { ($0.id, $0) })
-        for item in items { byID[item.id] = item }
-        db.listItems = Array(byID.values)
-        save(db, notifyRemote: false)
-        EventBus.shared.emit(.playbillUpdated)
-        return items.count
+        var byID = Dictionary(db.listItems.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        var changed = 0
+        for item in items {
+            if item.deletedAt != nil {
+                if byID.removeValue(forKey: item.id) != nil { changed += 1 }
+                continue
+            }
+            var live = item
+            live.deletedAt = nil
+            byID[live.id] = live
+            changed += 1
+        }
+        if changed > 0 {
+            db.listItems = Array(byID.values)
+            save(db, notifyRemote: false)
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return changed
     }
 
     @discardableResult
@@ -1424,11 +1553,23 @@ public enum PlaybillStore {
         let items: [ShowMatchMemory] = try decodeArray(results)
         guard !items.isEmpty else { return 0 }
         var db = load()
-        var byKey = Dictionary(uniqueKeysWithValues: db.showMemories.map { ($0.showKey, $0) })
-        for item in items { byKey[item.showKey] = item }
-        db.showMemories = Array(byKey.values)
-        save(db, notifyRemote: false)
-        return items.count
+        var byKey = Dictionary(db.showMemories.map { ($0.showKey, $0) }, uniquingKeysWith: { _, new in new })
+        var changed = 0
+        for item in items {
+            if item.deletedAt != nil {
+                if byKey.removeValue(forKey: item.showKey) != nil { changed += 1 }
+                continue
+            }
+            var live = item
+            live.deletedAt = nil
+            byKey[live.showKey] = live
+            changed += 1
+        }
+        if changed > 0 {
+            db.showMemories = Array(byKey.values)
+            save(db, notifyRemote: false)
+        }
+        return changed
     }
 
     @discardableResult
@@ -1440,6 +1581,12 @@ public enum PlaybillStore {
             guard let obj = raw as? [String: Any] else { continue }
             let key = (obj["stableKey"] as? String) ?? (obj["targetID"] as? String)
             guard let key, !key.isEmpty else { continue }
+            if let deleted = obj["deletedAt"], !(deleted is NSNull) {
+                if db.playbackProgress.removeValue(forKey: key) != nil {
+                    applied += 1
+                }
+                continue
+            }
             let position = (obj["position"] as? Double) ?? (obj["position"] as? Int).map(Double.init) ?? 0
             let duration = (obj["duration"] as? Double) ?? (obj["duration"] as? Int).map(Double.init) ?? 0
             let updatedAt: Date
@@ -1474,15 +1621,27 @@ public enum PlaybillStore {
         let items: [PlaybillShowMetadataSnapshot] = try decodeArray(results)
         guard !items.isEmpty else { return 0 }
         var db = load()
+        var changed = 0
         for item in items {
+            if item.deletedAt != nil {
+                if db.showMetadataSnapshots.removeValue(forKey: item.showTargetID) != nil {
+                    changed += 1
+                }
+                continue
+            }
             if let existing = db.showMetadataSnapshots[item.showTargetID],
                existing.updatedAt > item.updatedAt {
                 continue
             }
-            db.showMetadataSnapshots[item.showTargetID] = item
+            var live = item
+            live.deletedAt = nil
+            db.showMetadataSnapshots[live.showTargetID] = live
+            changed += 1
         }
-        save(db, notifyRemote: false)
-        return items.count
+        if changed > 0 {
+            save(db, notifyRemote: false)
+        }
+        return changed
     }
 
     @discardableResult
@@ -1490,11 +1649,48 @@ public enum PlaybillStore {
         let items: [MediaLink] = try decodeArray(results)
         guard !items.isEmpty else { return 0 }
         var db = load()
-        var byID = Dictionary(uniqueKeysWithValues: db.mediaLinks.map { ($0.id, $0) })
-        for item in items { byID[item.id] = item }
-        db.mediaLinks = Array(byID.values)
-        save(db, notifyRemote: false)
-        return items.count
+        var byID = Dictionary(db.mediaLinks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        var changed = 0
+        for item in items {
+            if item.deletedAt != nil {
+                if byID.removeValue(forKey: item.id) != nil { changed += 1 }
+                continue
+            }
+            var live = item
+            live.deletedAt = nil
+            byID[live.id] = live
+            changed += 1
+        }
+        if changed > 0 {
+            db.mediaLinks = Array(byID.values)
+            save(db, notifyRemote: false)
+        }
+        return changed
+    }
+
+    @discardableResult
+    public static func applyRemotePending(_ results: [Any]) throws -> Int {
+        let items: [PendingWatchResolution] = try decodeArray(results)
+        guard !items.isEmpty else { return 0 }
+        var db = load()
+        var byID = Dictionary(db.pendingWatchResolutions.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        var changed = 0
+        for item in items {
+            if item.deletedAt != nil {
+                if byID.removeValue(forKey: item.id) != nil { changed += 1 }
+                continue
+            }
+            var live = item
+            live.deletedAt = nil
+            byID[live.id] = live
+            changed += 1
+        }
+        if changed > 0 {
+            db.pendingWatchResolutions = Array(byID.values)
+            save(db, notifyRemote: false)
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return changed
     }
 
     private static func decodeArray<T: Decodable>(_ results: [Any]) throws -> [T] {

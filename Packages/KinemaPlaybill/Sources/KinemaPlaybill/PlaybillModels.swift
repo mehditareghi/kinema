@@ -68,6 +68,8 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
     /// repair distinguish an actively returning show from a years-old stale
     /// "Returning Series" flag.
     public var lastEpisodeAirDate: Date? = nil
+    /// Present on remote sync payloads for soft-deleted rows.
+    public var deletedAt: Date? = nil
 
     public init(
         id: String,
@@ -149,6 +151,7 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
         case posterPath, backdropPath, genres, runtimeMinutes, seasonNumber, episodeNumber
         case episodeAirDate, cachedAt, seriesStatus, seriesInProduction, nextEpisodeAirDate
         case totalEpisodeCount, lastAiredSeasonNumber, lastAiredEpisodeNumber, lastEpisodeAirDate
+        case deletedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -177,6 +180,7 @@ public struct CatalogEntry: Codable, Identifiable, Sendable, Equatable, Hashable
         lastAiredSeasonNumber = try c.decodeIfPresent(Int.self, forKey: .lastAiredSeasonNumber)
         lastAiredEpisodeNumber = try c.decodeIfPresent(Int.self, forKey: .lastAiredEpisodeNumber)
         lastEpisodeAirDate = try c.decodeIfPresent(Date.self, forKey: .lastEpisodeAirDate)
+        deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
     }
 }
 
@@ -236,6 +240,7 @@ public struct MediaLink: Codable, Identifiable, Sendable, Equatable {
     public var matchConfidence: MatchConfidence
     public var confirmedByUser: Bool
     public var linkedAt: Date
+    public var deletedAt: Date? = nil
 
     public init(
         id: UUID = UUID(),
@@ -259,6 +264,7 @@ public struct ShowMatchMemory: Codable, Sendable, Equatable {
     public var tmdbShowID: Int
     public var showTargetID: String
     public var confirmedAt: Date
+    public var deletedAt: Date? = nil
 }
 
 public struct PlaybillDatabase: Codable, Sendable {
@@ -410,6 +416,7 @@ public struct PlaybillShowMetadataSnapshot: Codable, Sendable, Equatable {
     public var tmdbShowID: Int
     public var seasons: [PlaybillCachedSeason]
     public var updatedAt: Date
+    public var deletedAt: Date? = nil
 
     public init(
         showTargetID: String,
@@ -447,6 +454,7 @@ public struct PendingWatchResolution: Codable, Sendable, Equatable, Identifiable
     public var retryCount: Int
     public var lastAttemptAt: Date?
     public var lastError: String?
+    public var deletedAt: Date? = nil
 
     public init(
         id: UUID = UUID(),
@@ -657,6 +665,7 @@ public struct TrackedShow: Codable, Identifiable, Sendable, Equatable {
     public var targetID: String
     public var trackedAt: Date
     public var status: TrackedShowStatus
+    public var deletedAt: Date? = nil
 
     public var id: String { targetID }
 
@@ -678,6 +687,7 @@ public struct PlaybillList: Codable, Identifiable, Sendable, Equatable {
     public var systemKind: PlaybillListSystemKind?
     public var createdAt: Date
     public var updatedAt: Date
+    public var deletedAt: Date? = nil
 
     public var isSystem: Bool { systemKind != nil }
 
@@ -701,6 +711,7 @@ public struct PlaybillListItem: Codable, Identifiable, Sendable, Equatable {
     public var listID: UUID
     public var targetID: String
     public var addedAt: Date
+    public var deletedAt: Date? = nil
 
     public init(id: UUID = UUID(), listID: UUID, targetID: String, addedAt: Date = Date()) {
         self.id = id

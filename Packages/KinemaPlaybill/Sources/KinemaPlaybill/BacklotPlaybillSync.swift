@@ -1,39 +1,127 @@
 import Foundation
 import KinemaCore
 
-/// Production sync: paginated resource pulls + small batch upserts.
+/// Production sync: paginated resource pulls, small batch upserts, and tombstones.
 /// Local `playbill.json` is a cache. No full-diary snapshot download/upload.
 @MainActor
 public enum BacklotPlaybillSync {
     private static let sinceKey = "backlot.playbill.since"
     private static let revisionKey = "backlot.playbill.lastServerRevision"
+
+    private static let activityUpsertsKey = "backlot.playbill.pendingActivities"
+    private static let activityDeletesKey = "backlot.playbill.pendingActivityDeletes"
+    private static let catalogUpsertsKey = "backlot.playbill.pendingCatalog"
+    private static let catalogDeletesKey = "backlot.playbill.pendingCatalogDeletes"
+    private static let trackedUpsertsKey = "backlot.playbill.pendingTracked"
+    private static let trackedDeletesKey = "backlot.playbill.pendingTrackedDeletes"
+    private static let resumeUpsertsKey = "backlot.playbill.pendingResumeUpserts"
+    private static let resumeDeletesKey = "backlot.playbill.pendingResumeDeletes"
+    private static let listsUpsertsKey = "backlot.playbill.pendingLists"
+    private static let listsDeletesKey = "backlot.playbill.pendingListsDeletes"
+    private static let listItemsUpsertsKey = "backlot.playbill.pendingListItems"
+    private static let listItemsDeletesKey = "backlot.playbill.pendingListItemsDeletes"
+    private static let memoriesUpsertsKey = "backlot.playbill.pendingMemories"
+    private static let memoriesDeletesKey = "backlot.playbill.pendingMemoriesDeletes"
+    private static let snapshotsUpsertsKey = "backlot.playbill.pendingSnapshots"
+    private static let snapshotsDeletesKey = "backlot.playbill.pendingSnapshotsDeletes"
+    private static let mediaLinksUpsertsKey = "backlot.playbill.pendingMediaLinks"
+    private static let mediaLinksDeletesKey = "backlot.playbill.pendingMediaLinksDeletes"
+    private static let pendingUpsertsKey = "backlot.playbill.pendingResolutions"
+    private static let pendingDeletesKey = "backlot.playbill.pendingResolutionsDeletes"
+
+    private static let allQueueKeys = [
+        activityUpsertsKey, activityDeletesKey,
+        catalogUpsertsKey, catalogDeletesKey,
+        trackedUpsertsKey, trackedDeletesKey,
+        resumeUpsertsKey, resumeDeletesKey,
+        listsUpsertsKey, listsDeletesKey,
+        listItemsUpsertsKey, listItemsDeletesKey,
+        memoriesUpsertsKey, memoriesDeletesKey,
+        snapshotsUpsertsKey, snapshotsDeletesKey,
+        mediaLinksUpsertsKey, mediaLinksDeletesKey,
+        pendingUpsertsKey, pendingDeletesKey,
+    ]
+
     private static var pushTask: Task<Void, Never>?
-    private static var isApplyingRemote = false
+    private static var backgroundSyncTask: Task<Void, Never>?
     private static var isSyncing = false
-    private static var pendingActivityIDs: Set<UUID> = []
-    private static var pendingDeletedActivityIDs: Set<UUID> = []
+    private static var didLoadQueues = false
+    private static var accountEpoch = 0
+
+    private static var pendingActivityIDs: Set<String> = []
+    private static var pendingDeletedActivityIDs: Set<String> = []
     private static var pendingCatalogIDs: Set<String> = []
+    private static var pendingDeletedCatalogIDs: Set<String> = []
     private static var pendingTrackedIDs: Set<String> = []
+    private static var pendingDeletedTrackedIDs: Set<String> = []
     private static var pendingResumeKeys: Set<String> = []
     private static var pendingResumeDeleteKeys: Set<String> = []
-    private static let pendingDeletesKey = "backlot.playbill.pendingActivityDeletes"
-    private static let pendingResumeDeletesKey = "backlot.playbill.pendingResumeDeletes"
+    private static var pendingListIDs: Set<String> = []
+    private static var pendingDeletedListIDs: Set<String> = []
+    private static var pendingListItemIDs: Set<String> = []
+    private static var pendingDeletedListItemIDs: Set<String> = []
+    private static var pendingMemoryKeys: Set<String> = []
+    private static var pendingDeletedMemoryKeys: Set<String> = []
+    private static var pendingSnapshotKeys: Set<String> = []
+    private static var pendingDeletedSnapshotKeys: Set<String> = []
+    private static var pendingMediaLinkIDs: Set<String> = []
+    private static var pendingDeletedMediaLinkIDs: Set<String> = []
+    private static var pendingResolutionIDs: Set<String> = []
+    private static var pendingDeletedResolutionIDs: Set<String> = []
 
     public private(set) static var lastError: String?
     public static var isSyncInProgress: Bool { isSyncing }
 
     /// Match server MAX_LIMIT — fewer round-trips on first sync.
     private static let pageLimit = 500
-    private static var backgroundSyncTask: Task<Void, Never>?
 
     public static var lastSince: String? {
         get { UserDefaults.standard.string(forKey: sinceKey) }
-        set { UserDefaults.standard.set(newValue, forKey: sinceKey) }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: sinceKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: sinceKey)
+            }
+        }
     }
 
     public static var lastServerRevision: Int {
         get { UserDefaults.standard.integer(forKey: revisionKey) }
         set { UserDefaults.standard.set(newValue, forKey: revisionKey) }
+    }
+
+    /// Reset cursors and pending mutations when the signed-in account changes.
+    public static func resetForAccountChange() {
+        accountEpoch += 1
+        pushTask?.cancel()
+        backgroundSyncTask?.cancel()
+        loadPersistedQueues()
+        pendingActivityIDs.removeAll()
+        pendingDeletedActivityIDs.removeAll()
+        pendingCatalogIDs.removeAll()
+        pendingDeletedCatalogIDs.removeAll()
+        pendingTrackedIDs.removeAll()
+        pendingDeletedTrackedIDs.removeAll()
+        pendingResumeKeys.removeAll()
+        pendingResumeDeleteKeys.removeAll()
+        pendingListIDs.removeAll()
+        pendingDeletedListIDs.removeAll()
+        pendingListItemIDs.removeAll()
+        pendingDeletedListItemIDs.removeAll()
+        pendingMemoryKeys.removeAll()
+        pendingDeletedMemoryKeys.removeAll()
+        pendingSnapshotKeys.removeAll()
+        pendingDeletedSnapshotKeys.removeAll()
+        pendingMediaLinkIDs.removeAll()
+        pendingDeletedMediaLinkIDs.removeAll()
+        pendingResolutionIDs.removeAll()
+        pendingDeletedResolutionIDs.removeAll()
+        for key in allQueueKeys {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        UserDefaults.standard.removeObject(forKey: sinceKey)
+        UserDefaults.standard.removeObject(forKey: revisionKey)
     }
 
     /// Fire-and-forget sync for sign-in / app launch — never block the UI.
@@ -51,7 +139,7 @@ public enum BacklotPlaybillSync {
         }
     }
 
-    /// Pull changed pages, then flush small local mutation queues.
+    /// Push local mutations, then pull changed pages unless the server is unchanged.
     @discardableResult
     public static func syncNow() async throws -> SyncResult {
         guard BacklotAuthStore.isSignedIn else { throw BacklotClientError.notSignedIn }
@@ -61,94 +149,372 @@ public enum BacklotPlaybillSync {
         isSyncing = true
         defer { isSyncing = false }
         lastError = nil
-        loadPersistedDeletes()
-        loadPersistedResumeDeletes()
+        pushTask?.cancel()
+        pushTask = nil
+        let epoch = accountEpoch
+        loadPersistedQueues()
         // Clear local finish-time ghosts before pull can rehydrate Continue.
         _ = PlaybillStore.scrubSupersededPlaybackProgress()
 
         do {
-            let status = try await fetchStatus()
             let sinceBeforePull = lastSince
-            // Diary first so the UI fills before heavy catalog pages finish.
-            let pulled = try await pullPriorityThenRest(since: sinceBeforePull)
-            let localCount = PlaybillStore.rawDatabase().activities.count
-            if status.activityCount > 0, localCount == 0 {
-                throw BacklotClientError.serverMessage(
-                    "Cloud Playbill is available but did not load into this device."
+            let isFirstSync = sinceBeforePull == nil
+            let persistedRevision = lastServerRevision
+            let status = try await fetchStatus(includeCounts: isFirstSync)
+            guard epoch == accountEpoch else {
+                return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: false)
+            }
+
+            if isFirstSync {
+                // First sync: merge cloud data first so local stale rows cannot
+                // overwrite the server; then push local-only/queued changes.
+                let pull = try await pullPriorityThenRest(since: nil)
+                guard epoch == accountEpoch else {
+                    return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: false)
+                }
+                applyPullWatermark(pull)
+                if let activityCount = status.activityCount, activityCount > 0 {
+                    let localCount = PlaybillStore.rawDatabase().activities.count
+                    if localCount == 0 {
+                        throw BacklotClientError.serverMessage(
+                            "Cloud Playbill is available but did not load into this device."
+                        )
+                    }
+                }
+                enqueueRecentLocalActivitiesForPush()
+                let pushed = try await flushPendingUpserts()
+                return SyncResult(
+                    pulledActivities: pull.pulled,
+                    serverRevision: lastServerRevision,
+                    pushed: pushed
                 )
             }
-            // Push local watches that may have been logged without a queue note
-            // (e.g. older builds / batch mark-watched paths).
-            enqueueLocalActivitiesForPush(since: sinceBeforePull)
-            let pushed = try await flushPendingUpserts()
+
+            // Subsequent syncs: flush local edits first so a pull can't overwrite
+            // them with the server's previous version.
+            let hadPending = hasPendingQueues()
+            let pushed = hadPending ? try await flushPendingUpserts() : false
+            guard epoch == accountEpoch else {
+                return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: pushed)
+            }
+            let serverChanged = status.serverRevision != persistedRevision
+            var pulled = 0
+            if serverChanged || pushed {
+                let pull = try await pullPriorityThenRest(since: sinceBeforePull)
+                guard epoch == accountEpoch else {
+                    return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: pushed)
+                }
+                applyPullWatermark(pull)
+                pulled = pull.pulled
+            }
             return SyncResult(
                 pulledActivities: pulled,
                 serverRevision: lastServerRevision,
                 pushed: pushed
             )
         } catch {
-            lastError = error.localizedDescription
+            if epoch == accountEpoch {
+                lastError = error.localizedDescription
+            }
             throw error
         }
     }
 
     // MARK: - Mutation hooks (write-through queues)
 
-    private static func enqueueLocalActivitiesForPush(since: String?) {
-        // Re-upsert recent local watches (idempotent by UUID) so mark-watched
-        // paths that forgot to queue still reach Backlot after the next sync.
-        let weekAgo = Date().addingTimeInterval(-7 * 24 * 60 * 60)
-        let sinceDate = since.flatMap(PlaybillJSON.parseDateString)
-        let cutoff = sinceDate.map { min($0, weekAgo) } ?? weekAgo
-        let recent = PlaybillStore.rawDatabase().activities.filter { $0.watchedAt >= cutoff }
-        for activity in recent {
-            pendingActivityIDs.insert(activity.id)
-            pendingCatalogIDs.insert(activity.targetID)
+    private static func loadPersistedQueues() {
+        guard !didLoadQueues else { return }
+        didLoadQueues = true
+        pendingActivityIDs.formUnion(loadStrings(activityUpsertsKey))
+        pendingDeletedActivityIDs.formUnion(loadStrings(activityDeletesKey))
+        pendingCatalogIDs.formUnion(loadStrings(catalogUpsertsKey))
+        pendingDeletedCatalogIDs.formUnion(loadStrings(catalogDeletesKey))
+        pendingTrackedIDs.formUnion(loadStrings(trackedUpsertsKey))
+        pendingDeletedTrackedIDs.formUnion(loadStrings(trackedDeletesKey))
+        pendingResumeKeys.formUnion(loadStrings(resumeUpsertsKey))
+        pendingResumeDeleteKeys.formUnion(loadStrings(resumeDeletesKey))
+        pendingListIDs.formUnion(loadStrings(listsUpsertsKey))
+        pendingDeletedListIDs.formUnion(loadStrings(listsDeletesKey))
+        pendingListItemIDs.formUnion(loadStrings(listItemsUpsertsKey))
+        pendingDeletedListItemIDs.formUnion(loadStrings(listItemsDeletesKey))
+        pendingMemoryKeys.formUnion(loadStrings(memoriesUpsertsKey))
+        pendingDeletedMemoryKeys.formUnion(loadStrings(memoriesDeletesKey))
+        pendingSnapshotKeys.formUnion(loadStrings(snapshotsUpsertsKey))
+        pendingDeletedSnapshotKeys.formUnion(loadStrings(snapshotsDeletesKey))
+        pendingMediaLinkIDs.formUnion(loadStrings(mediaLinksUpsertsKey))
+        pendingDeletedMediaLinkIDs.formUnion(loadStrings(mediaLinksDeletesKey))
+        pendingResolutionIDs.formUnion(loadStrings(pendingUpsertsKey))
+        pendingDeletedResolutionIDs.formUnion(loadStrings(pendingDeletesKey))
+    }
+
+    private static func loadStrings(_ key: String) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    private static func persistStrings(_ values: Set<String>, key: String) {
+        if values.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            UserDefaults.standard.set(values.sorted(), forKey: key)
         }
     }
 
-    public static func noteActivityChanged(_ id: UUID) {
+    private static func persistAllQueues() {
+        persistStrings(pendingActivityIDs, key: activityUpsertsKey)
+        persistStrings(pendingDeletedActivityIDs, key: activityDeletesKey)
+        persistStrings(pendingCatalogIDs, key: catalogUpsertsKey)
+        persistStrings(pendingDeletedCatalogIDs, key: catalogDeletesKey)
+        persistStrings(pendingTrackedIDs, key: trackedUpsertsKey)
+        persistStrings(pendingDeletedTrackedIDs, key: trackedDeletesKey)
+        persistStrings(pendingResumeKeys, key: resumeUpsertsKey)
+        persistStrings(pendingResumeDeleteKeys, key: resumeDeletesKey)
+        persistStrings(pendingListIDs, key: listsUpsertsKey)
+        persistStrings(pendingDeletedListIDs, key: listsDeletesKey)
+        persistStrings(pendingListItemIDs, key: listItemsUpsertsKey)
+        persistStrings(pendingDeletedListItemIDs, key: listItemsDeletesKey)
+        persistStrings(pendingMemoryKeys, key: memoriesUpsertsKey)
+        persistStrings(pendingDeletedMemoryKeys, key: memoriesDeletesKey)
+        persistStrings(pendingSnapshotKeys, key: snapshotsUpsertsKey)
+        persistStrings(pendingDeletedSnapshotKeys, key: snapshotsDeletesKey)
+        persistStrings(pendingMediaLinkIDs, key: mediaLinksUpsertsKey)
+        persistStrings(pendingDeletedMediaLinkIDs, key: mediaLinksDeletesKey)
+        persistStrings(pendingResolutionIDs, key: pendingUpsertsKey)
+        persistStrings(pendingDeletedResolutionIDs, key: pendingDeletesKey)
+    }
+
+    private static func hasPendingQueues() -> Bool {
+        !pendingActivityIDs.isEmpty || !pendingDeletedActivityIDs.isEmpty
+            || !pendingCatalogIDs.isEmpty || !pendingDeletedCatalogIDs.isEmpty
+            || !pendingTrackedIDs.isEmpty || !pendingDeletedTrackedIDs.isEmpty
+            || !pendingResumeKeys.isEmpty || !pendingResumeDeleteKeys.isEmpty
+            || !pendingListIDs.isEmpty || !pendingDeletedListIDs.isEmpty
+            || !pendingListItemIDs.isEmpty || !pendingDeletedListItemIDs.isEmpty
+            || !pendingMemoryKeys.isEmpty || !pendingDeletedMemoryKeys.isEmpty
+            || !pendingSnapshotKeys.isEmpty || !pendingDeletedSnapshotKeys.isEmpty
+            || !pendingMediaLinkIDs.isEmpty || !pendingDeletedMediaLinkIDs.isEmpty
+            || !pendingResolutionIDs.isEmpty || !pendingDeletedResolutionIDs.isEmpty
+    }
+
+    private static func markChanged(
+        _ id: String,
+        changed: inout Set<String>,
+        deletes: inout Set<String>,
+        changedKey: String,
+        deleteKey: String
+    ) {
         guard BacklotAuthStore.isSignedIn else { return }
-        pendingDeletedActivityIDs.remove(id)
-        persistPendingDeletes()
-        pendingActivityIDs.insert(id)
+        loadPersistedQueues()
+        deletes.remove(id)
+        persistStrings(deletes, key: deleteKey)
+        changed.insert(id)
+        persistStrings(changed, key: changedKey)
         scheduleFlush()
+    }
+
+    private static func markDeleted(
+        _ id: String,
+        changed: inout Set<String>,
+        deletes: inout Set<String>,
+        changedKey: String,
+        deleteKey: String
+    ) {
+        guard BacklotAuthStore.isSignedIn else { return }
+        loadPersistedQueues()
+        changed.remove(id)
+        persistStrings(changed, key: changedKey)
+        deletes.insert(id)
+        persistStrings(deletes, key: deleteKey)
+        scheduleFlush()
+    }
+
+    public static func noteActivityChanged(_ id: UUID) {
+        markChanged(
+            id.uuidString,
+            changed: &pendingActivityIDs,
+            deletes: &pendingDeletedActivityIDs,
+            changedKey: activityUpsertsKey,
+            deleteKey: activityDeletesKey
+        )
     }
 
     public static func noteActivityRemoved(_ id: UUID) {
-        guard BacklotAuthStore.isSignedIn else { return }
-        pendingActivityIDs.remove(id)
-        pendingDeletedActivityIDs.insert(id)
-        persistPendingDeletes()
-        scheduleFlush()
+        markDeleted(
+            id.uuidString,
+            changed: &pendingActivityIDs,
+            deletes: &pendingDeletedActivityIDs,
+            changedKey: activityUpsertsKey,
+            deleteKey: activityDeletesKey
+        )
     }
 
     public static func noteCatalogChanged(_ targetID: String) {
-        guard BacklotAuthStore.isSignedIn else { return }
-        pendingCatalogIDs.insert(targetID)
-        scheduleFlush()
+        markChanged(
+            targetID,
+            changed: &pendingCatalogIDs,
+            deletes: &pendingDeletedCatalogIDs,
+            changedKey: catalogUpsertsKey,
+            deleteKey: catalogDeletesKey
+        )
+    }
+
+    public static func noteCatalogRemoved(_ targetID: String) {
+        markDeleted(
+            targetID,
+            changed: &pendingCatalogIDs,
+            deletes: &pendingDeletedCatalogIDs,
+            changedKey: catalogUpsertsKey,
+            deleteKey: catalogDeletesKey
+        )
     }
 
     public static func noteTrackedChanged(_ targetID: String) {
-        guard BacklotAuthStore.isSignedIn else { return }
-        pendingTrackedIDs.insert(targetID)
-        scheduleFlush()
+        markChanged(
+            targetID,
+            changed: &pendingTrackedIDs,
+            deletes: &pendingDeletedTrackedIDs,
+            changedKey: trackedUpsertsKey,
+            deleteKey: trackedDeletesKey
+        )
+    }
+
+    public static func noteTrackedRemoved(_ targetID: String) {
+        markDeleted(
+            targetID,
+            changed: &pendingTrackedIDs,
+            deletes: &pendingDeletedTrackedIDs,
+            changedKey: trackedUpsertsKey,
+            deleteKey: trackedDeletesKey
+        )
     }
 
     public static func noteResumeChanged(_ key: String) {
-        guard BacklotAuthStore.isSignedIn else { return }
-        pendingResumeDeleteKeys.remove(key)
-        persistPendingResumeDeletes()
-        pendingResumeKeys.insert(key)
-        scheduleFlush()
+        markChanged(
+            key,
+            changed: &pendingResumeKeys,
+            deletes: &pendingResumeDeleteKeys,
+            changedKey: resumeUpsertsKey,
+            deleteKey: resumeDeletesKey
+        )
     }
 
     public static func noteResumeRemoved(_ key: String) {
-        guard BacklotAuthStore.isSignedIn else { return }
-        pendingResumeKeys.remove(key)
-        pendingResumeDeleteKeys.insert(key)
-        persistPendingResumeDeletes()
-        scheduleFlush()
+        markDeleted(
+            key,
+            changed: &pendingResumeKeys,
+            deletes: &pendingResumeDeleteKeys,
+            changedKey: resumeUpsertsKey,
+            deleteKey: resumeDeletesKey
+        )
+    }
+
+    public static func noteListChanged(_ id: UUID) {
+        markChanged(
+            id.uuidString,
+            changed: &pendingListIDs,
+            deletes: &pendingDeletedListIDs,
+            changedKey: listsUpsertsKey,
+            deleteKey: listsDeletesKey
+        )
+    }
+
+    public static func noteListRemoved(_ id: UUID) {
+        markDeleted(
+            id.uuidString,
+            changed: &pendingListIDs,
+            deletes: &pendingDeletedListIDs,
+            changedKey: listsUpsertsKey,
+            deleteKey: listsDeletesKey
+        )
+    }
+
+    public static func noteListItemChanged(_ id: UUID) {
+        markChanged(
+            id.uuidString,
+            changed: &pendingListItemIDs,
+            deletes: &pendingDeletedListItemIDs,
+            changedKey: listItemsUpsertsKey,
+            deleteKey: listItemsDeletesKey
+        )
+    }
+
+    public static func noteListItemRemoved(_ id: UUID) {
+        markDeleted(
+            id.uuidString,
+            changed: &pendingListItemIDs,
+            deletes: &pendingDeletedListItemIDs,
+            changedKey: listItemsUpsertsKey,
+            deleteKey: listItemsDeletesKey
+        )
+    }
+
+    public static func noteMemoryChanged(_ showKey: String) {
+        markChanged(
+            showKey,
+            changed: &pendingMemoryKeys,
+            deletes: &pendingDeletedMemoryKeys,
+            changedKey: memoriesUpsertsKey,
+            deleteKey: memoriesDeletesKey
+        )
+    }
+
+    public static func noteSnapshotChanged(_ showTargetID: String) {
+        markChanged(
+            showTargetID,
+            changed: &pendingSnapshotKeys,
+            deletes: &pendingDeletedSnapshotKeys,
+            changedKey: snapshotsUpsertsKey,
+            deleteKey: snapshotsDeletesKey
+        )
+    }
+
+    public static func noteSnapshotRemoved(_ showTargetID: String) {
+        markDeleted(
+            showTargetID,
+            changed: &pendingSnapshotKeys,
+            deletes: &pendingDeletedSnapshotKeys,
+            changedKey: snapshotsUpsertsKey,
+            deleteKey: snapshotsDeletesKey
+        )
+    }
+
+    public static func noteMediaLinkChanged(_ id: UUID) {
+        markChanged(
+            id.uuidString,
+            changed: &pendingMediaLinkIDs,
+            deletes: &pendingDeletedMediaLinkIDs,
+            changedKey: mediaLinksUpsertsKey,
+            deleteKey: mediaLinksDeletesKey
+        )
+    }
+
+    public static func noteMediaLinkRemoved(_ id: UUID) {
+        markDeleted(
+            id.uuidString,
+            changed: &pendingMediaLinkIDs,
+            deletes: &pendingDeletedMediaLinkIDs,
+            changedKey: mediaLinksUpsertsKey,
+            deleteKey: mediaLinksDeletesKey
+        )
+    }
+
+    public static func notePendingResolutionChanged(_ id: UUID) {
+        markChanged(
+            id.uuidString,
+            changed: &pendingResolutionIDs,
+            deletes: &pendingDeletedResolutionIDs,
+            changedKey: pendingUpsertsKey,
+            deleteKey: pendingDeletesKey
+        )
+    }
+
+    public static func notePendingResolutionRemoved(_ id: UUID) {
+        markDeleted(
+            id.uuidString,
+            changed: &pendingResolutionIDs,
+            deletes: &pendingDeletedResolutionIDs,
+            changedKey: pendingUpsertsKey,
+            deleteKey: pendingDeletesKey
+        )
     }
 
     public static func schedulePushAfterLocalSave() {
@@ -158,98 +524,97 @@ public enum BacklotPlaybillSync {
 
     // MARK: - Pull (paginated)
 
-    @discardableResult
-    private static func pullPriorityThenRest(since: String?) async throws -> Int {
-        isApplyingRemote = true
-        defer { isApplyingRemote = false }
+    private struct PullResult {
+        var pulled: Int
+        var serverTime: String?
+        var serverRevision: Int?
+    }
 
+    @discardableResult
+    private static func pullPriorityThenRest(since: String?) async throws -> PullResult {
         var latestServerTime = since
+        var latestRevision: Int?
         var activityAdds = 0
+
+        func pull(
+            path: String,
+            extraQueryItems: [URLQueryItem] = [],
+            apply: ([Any]) throws -> Int
+        ) async throws {
+            try await pullResource(
+                path: path,
+                extraQueryItems: extraQueryItems,
+                since: since,
+                serverTime: &latestServerTime,
+                serverRevision: &latestRevision,
+                apply: apply
+            )
+        }
 
         // Priority: diary + continue-watching so Playbill isn't empty during catalog hydrate.
         activityAdds += try await pullResource(
             path: "api/playbill/activities/",
             since: since,
-            serverTime: &latestServerTime
+            serverTime: &latestServerTime,
+            serverRevision: &latestRevision
         ) { results in
             try PlaybillStore.applyRemoteActivities(results)
         }
 
-        try await pullResource(
-            path: "api/playbill/tracked/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteTracked(results)
+        try await pull(path: "api/playbill/tracked/") {
+            try PlaybillStore.applyRemoteTracked($0)
+        }
+        try await pull(path: "api/playbill/resume/") {
+            try PlaybillStore.applyRemoteResume($0)
+        }
+        try await pull(path: "api/playbill/lists/") {
+            try PlaybillStore.applyRemoteLists($0)
+        }
+        try await pull(path: "api/playbill/list-items/") {
+            try PlaybillStore.applyRemoteListItems($0)
+        }
+        try await pull(path: "api/playbill/catalog/") {
+            try PlaybillStore.applyRemoteCatalog($0)
+        }
+        try await pull(path: "api/playbill/memories/") {
+            try PlaybillStore.applyRemoteMemories($0)
+        }
+        try await pull(path: "api/playbill/snapshots/") {
+            try PlaybillStore.applyRemoteSnapshots($0)
+        }
+        try await pull(path: "api/playbill/media-links/") {
+            try PlaybillStore.applyRemoteMediaLinks($0)
+        }
+        try await pull(
+            path: "api/playbill/pending/",
+            extraQueryItems: [URLQueryItem(name: "deviceKey", value: BacklotAuthStore.deviceID)]
+        ) {
+            try PlaybillStore.applyRemotePending($0)
         }
 
-        try await pullResource(
-            path: "api/playbill/resume/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteResume(results)
-        }
+        return PullResult(
+            pulled: activityAdds,
+            serverTime: latestServerTime,
+            serverRevision: latestRevision
+        )
+    }
 
-        try await pullResource(
-            path: "api/playbill/lists/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteLists(results)
+    private static func applyPullWatermark(_ pull: PullResult) {
+        if let serverTime = pull.serverTime {
+            lastSince = serverTime
         }
-
-        try await pullResource(
-            path: "api/playbill/list-items/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteListItems(results)
+        if let serverRevision = pull.serverRevision {
+            lastServerRevision = serverRevision
         }
-
-        try await pullResource(
-            path: "api/playbill/catalog/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteCatalog(results)
-        }
-
-        try await pullResource(
-            path: "api/playbill/memories/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteMemories(results)
-        }
-
-        try await pullResource(
-            path: "api/playbill/snapshots/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteSnapshots(results)
-        }
-
-        try await pullResource(
-            path: "api/playbill/media-links/",
-            since: since,
-            serverTime: &latestServerTime
-        ) { results in
-            try PlaybillStore.applyRemoteMediaLinks(results)
-        }
-
-        if let latestServerTime {
-            lastSince = latestServerTime
-        }
-        return activityAdds
     }
 
     @discardableResult
     private static func pullResource(
         path: String,
+        extraQueryItems: [URLQueryItem] = [],
         since: String?,
         serverTime: inout String?,
+        serverRevision: inout Int?,
         apply: ([Any]) throws -> Int
     ) async throws -> Int {
         var cursor: String?
@@ -264,9 +629,13 @@ public enum BacklotPlaybillSync {
             if let cursor, !cursor.isEmpty {
                 items.append(URLQueryItem(name: "cursor", value: cursor))
             }
+            items.append(contentsOf: extraQueryItems)
             let json = try await BacklotHTTPClient.getJSON(path: path, queryItems: items)
             if let t = json["serverTime"] as? String {
                 serverTime = t
+            }
+            if let rev = json["serverRevision"] as? Int {
+                serverRevision = max(serverRevision ?? rev, rev)
             }
             let results = json["results"] as? [Any] ?? []
             total += try apply(results)
@@ -280,8 +649,9 @@ public enum BacklotPlaybillSync {
     // MARK: - Push (pending only)
 
     private static func scheduleFlush() {
-        guard BacklotAuthStore.isSignedIn, !isApplyingRemote else { return }
-        loadPersistedDeletes()
+        guard BacklotAuthStore.isSignedIn else { return }
+        loadPersistedQueues()
+        guard hasPendingQueues() else { return }
         pushTask?.cancel()
         pushTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -294,63 +664,202 @@ public enum BacklotPlaybillSync {
         }
     }
 
+    private static func enqueueRecentLocalActivitiesForPush() {
+        guard BacklotAuthStore.isSignedIn else { return }
+        let weekAgo = Date().addingTimeInterval(-7 * 24 * 60 * 60)
+        let recent = PlaybillStore.rawDatabase().activities.filter { $0.watchedAt >= weekAgo }
+        guard !recent.isEmpty else { return }
+        for activity in recent {
+            let id = activity.id.uuidString
+            pendingDeletedActivityIDs.remove(id)
+            pendingActivityIDs.insert(id)
+            pendingCatalogIDs.insert(activity.targetID)
+        }
+        persistStrings(pendingActivityIDs, key: activityUpsertsKey)
+        persistStrings(pendingDeletedActivityIDs, key: activityDeletesKey)
+        persistStrings(pendingCatalogIDs, key: catalogUpsertsKey)
+    }
+
+    private struct ResolvedBatch<T> {
+        var values: [T]
+        var sent: [String]
+        var stale: [String]
+    }
+
+    private static func take<T>(
+        _ ids: Set<String>,
+        limit: Int,
+        resolve: (String) -> T?
+    ) -> ResolvedBatch<T> {
+        var values: [T] = []
+        var sent: [String] = []
+        var stale: [String] = []
+        for id in ids.sorted() {
+            guard let value = resolve(id) else {
+                stale.append(id)
+                continue
+            }
+            guard values.count < limit else { continue }
+            values.append(value)
+            sent.append(id)
+        }
+        return ResolvedBatch(values: values, sent: sent, stale: stale)
+    }
+
+    private static func encodeArray<T: Encodable>(_ values: [T]) throws -> [Any] {
+        let data = try PlaybillJSON.makeEncoder().encode(values)
+        return (try JSONSerialization.jsonObject(with: data) as? [Any]) ?? []
+    }
+
+    private static func removeSent(
+        resource: String,
+        upsertIDs: [String],
+        deleteIDs: [String]
+    ) {
+        switch resource {
+        case "activities":
+            pendingActivityIDs.subtract(upsertIDs)
+            pendingDeletedActivityIDs.subtract(deleteIDs)
+        case "catalog":
+            pendingCatalogIDs.subtract(upsertIDs)
+            pendingDeletedCatalogIDs.subtract(deleteIDs)
+        case "tracked":
+            pendingTrackedIDs.subtract(upsertIDs)
+            pendingDeletedTrackedIDs.subtract(deleteIDs)
+        case "resume":
+            pendingResumeKeys.subtract(upsertIDs)
+            pendingResumeDeleteKeys.subtract(deleteIDs)
+        case "lists":
+            pendingListIDs.subtract(upsertIDs)
+            pendingDeletedListIDs.subtract(deleteIDs)
+        case "listItems":
+            pendingListItemIDs.subtract(upsertIDs)
+            pendingDeletedListItemIDs.subtract(deleteIDs)
+        case "memories":
+            pendingMemoryKeys.subtract(upsertIDs)
+            pendingDeletedMemoryKeys.subtract(deleteIDs)
+        case "snapshots":
+            pendingSnapshotKeys.subtract(upsertIDs)
+            pendingDeletedSnapshotKeys.subtract(deleteIDs)
+        case "mediaLinks":
+            pendingMediaLinkIDs.subtract(upsertIDs)
+            pendingDeletedMediaLinkIDs.subtract(deleteIDs)
+        case "pending":
+            pendingResolutionIDs.subtract(upsertIDs)
+            pendingDeletedResolutionIDs.subtract(deleteIDs)
+        default:
+            break
+        }
+    }
+
+    private static func removeStale(resource: String, ids: [String]) {
+        guard !ids.isEmpty else { return }
+        switch resource {
+        case "activities":
+            pendingActivityIDs.subtract(ids)
+        case "catalog":
+            pendingCatalogIDs.subtract(ids)
+        case "tracked":
+            pendingTrackedIDs.subtract(ids)
+        case "resume":
+            pendingResumeKeys.subtract(ids)
+        case "lists":
+            pendingListIDs.subtract(ids)
+        case "listItems":
+            pendingListItemIDs.subtract(ids)
+        case "memories":
+            pendingMemoryKeys.subtract(ids)
+        case "snapshots":
+            pendingSnapshotKeys.subtract(ids)
+        case "mediaLinks":
+            pendingMediaLinkIDs.subtract(ids)
+        case "pending":
+            pendingResolutionIDs.subtract(ids)
+        default:
+            break
+        }
+    }
+
     @discardableResult
     private static func flushPendingUpserts() async throws -> Bool {
-        let db = PlaybillStore.rawDatabase()
+        loadPersistedQueues()
+        guard hasPendingQueues() else { return false }
+        let epoch = accountEpoch
         var didPush = false
 
-        if !pendingDeletedActivityIDs.isEmpty {
-            let deleteIDs = Array(pendingDeletedActivityIDs)
-            try await postActivityMutations(upserts: [] as [WatchActivity], deletes: deleteIDs)
-            pendingDeletedActivityIDs.subtract(deleteIDs)
-            persistPendingDeletes()
-            didPush = true
-        }
+        while epoch == accountEpoch {
+            let db = PlaybillStore.rawDatabase()
+            var resources: [String: [String: Any]] = [:]
+            var upsertSent: [String: [String]] = [:]
+            var deleteSent: [String: [String]] = [:]
 
-        if !pendingActivityIDs.isEmpty {
-            let batch = db.activities.filter { pendingActivityIDs.contains($0.id) }
-            if !batch.isEmpty {
-                try await postActivityMutations(upserts: batch, deletes: [])
-                pendingActivityIDs.subtract(batch.map(\.id))
-                didPush = true
-            } else {
-                // IDs were queued then removed locally — drop stale upsert queue.
-                pendingActivityIDs.removeAll()
+            func addEncodable<T: Encodable>(
+                resource: String,
+                changedIDs: Set<String>,
+                deleteIDs: Set<String>,
+                resolve: (String) -> T?
+            ) throws {
+                let batch = take(changedIDs, limit: pageLimit, resolve: resolve)
+                removeStale(resource: resource, ids: batch.stale)
+                let deletes = Array(deleteIDs.sorted().prefix(pageLimit))
+                var payload: [String: Any] = [:]
+                if !batch.values.isEmpty {
+                    payload["upserts"] = try encodeArray(batch.values)
+                    upsertSent[resource] = batch.sent
+                }
+                if !deletes.isEmpty {
+                    payload["deletes"] = deletes
+                    deleteSent[resource] = deletes
+                }
+                if !payload.isEmpty {
+                    resources[resource] = payload
+                }
             }
-        }
 
-        if !pendingCatalogIDs.isEmpty {
-            let batch = pendingCatalogIDs.compactMap { db.catalog[$0] }
-            if !batch.isEmpty {
-                try await postUpserts(path: "api/playbill/catalog/", values: batch)
-                pendingCatalogIDs.subtract(batch.map(\.id))
-                didPush = true
+            try addEncodable(
+                resource: "catalog",
+                changedIDs: pendingCatalogIDs,
+                deleteIDs: pendingDeletedCatalogIDs
+            ) { (id: String) -> CatalogEntry? in db.catalog[id] }
+            try addEncodable(
+                resource: "activities",
+                changedIDs: pendingActivityIDs,
+                deleteIDs: pendingDeletedActivityIDs
+            ) { (id: String) -> WatchActivity? in
+                guard let uuid = UUID(uuidString: id) else { return nil }
+                return db.activities.first { $0.id == uuid }
             }
-        }
-
-        if !pendingTrackedIDs.isEmpty {
-            let batch = db.trackedShows.filter { pendingTrackedIDs.contains($0.targetID) }
-            if !batch.isEmpty {
-                try await postUpserts(path: "api/playbill/tracked/", values: batch)
-                pendingTrackedIDs.subtract(batch.map(\.targetID))
-                didPush = true
+            try addEncodable(
+                resource: "tracked",
+                changedIDs: pendingTrackedIDs,
+                deleteIDs: pendingDeletedTrackedIDs
+            ) { (id: String) -> TrackedShow? in
+                db.trackedShows.first { $0.targetID == id }
             }
-        }
-
-        // Resume deletes first so a finish can't race with a stale upsert.
-        if !pendingResumeDeleteKeys.isEmpty {
-            let deletes = Array(pendingResumeDeleteKeys)
-            pendingResumeKeys.subtract(deletes)
-            let body = try JSONSerialization.data(withJSONObject: ["deletes": deletes])
-            _ = try await BacklotHTTPClient.postJSON(path: "api/playbill/resume/", body: body)
-            pendingResumeDeleteKeys.subtract(deletes)
-            persistPendingResumeDeletes()
-            didPush = true
-        }
-
-        if !pendingResumeKeys.isEmpty {
-            let keys = Array(pendingResumeKeys)
-            let payload: [[String: Any]] = keys.compactMap { key in
+            try addEncodable(
+                resource: "lists",
+                changedIDs: pendingListIDs,
+                deleteIDs: pendingDeletedListIDs
+            ) { (id: String) -> PlaybillList? in
+                guard let uuid = UUID(uuidString: id) else { return nil }
+                return db.lists.first { $0.id == uuid }
+            }
+            try addEncodable(
+                resource: "listItems",
+                changedIDs: pendingListItemIDs,
+                deleteIDs: pendingDeletedListItemIDs
+            ) { (id: String) -> PlaybillListItem? in
+                guard let uuid = UUID(uuidString: id) else { return nil }
+                return db.listItems.first { $0.id == uuid }
+            }
+            try addEncodable(
+                resource: "memories",
+                changedIDs: pendingMemoryKeys,
+                deleteIDs: pendingDeletedMemoryKeys
+            ) { (id: String) -> ShowMatchMemory? in
+                db.showMemories.first { $0.showKey == id }
+            }
+            let resumeBatch = take(pendingResumeKeys, limit: pageLimit) { key -> [String: Any]? in
                 guard let progress = db.playbackProgress[key] else { return nil }
                 return [
                     "stableKey": key,
@@ -360,21 +869,65 @@ public enum BacklotPlaybillSync {
                     "updatedAt": ISO8601DateFormatter().string(from: progress.updatedAt),
                 ]
             }
-            let upsertedKeys = Set(payload.compactMap { $0["stableKey"] as? String })
-            let missing = Set(keys).subtracting(upsertedKeys)
-            if !payload.isEmpty {
-                let body = try JSONSerialization.data(withJSONObject: ["upserts": payload])
-                _ = try await BacklotHTTPClient.postJSON(path: "api/playbill/resume/", body: body)
-                pendingResumeKeys.subtract(upsertedKeys)
-                didPush = true
+            removeStale(resource: "resume", ids: resumeBatch.stale)
+            let resumeDeletes = Array(pendingResumeDeleteKeys.sorted().prefix(pageLimit))
+            var resumePayload: [String: Any] = [:]
+            if !resumeBatch.values.isEmpty {
+                resumePayload["upserts"] = resumeBatch.values
+                upsertSent["resume"] = resumeBatch.sent
             }
-            // Queued keys with no local progress → treat as deletes.
-            if !missing.isEmpty {
-                pendingResumeKeys.subtract(missing)
-                let body = try JSONSerialization.data(withJSONObject: ["deletes": Array(missing)])
-                _ = try await BacklotHTTPClient.postJSON(path: "api/playbill/resume/", body: body)
-                didPush = true
+            if !resumeDeletes.isEmpty {
+                resumePayload["deletes"] = resumeDeletes
+                deleteSent["resume"] = resumeDeletes
             }
+            if !resumePayload.isEmpty {
+                resources["resume"] = resumePayload
+            }
+            try addEncodable(
+                resource: "snapshots",
+                changedIDs: pendingSnapshotKeys,
+                deleteIDs: pendingDeletedSnapshotKeys
+            ) { (id: String) -> PlaybillShowMetadataSnapshot? in db.showMetadataSnapshots[id] }
+            try addEncodable(
+                resource: "mediaLinks",
+                changedIDs: pendingMediaLinkIDs,
+                deleteIDs: pendingDeletedMediaLinkIDs
+            ) { (id: String) -> MediaLink? in
+                guard let uuid = UUID(uuidString: id) else { return nil }
+                return db.mediaLinks.first { $0.id == uuid }
+            }
+            try addEncodable(
+                resource: "pending",
+                changedIDs: pendingResolutionIDs,
+                deleteIDs: pendingDeletedResolutionIDs
+            ) { (id: String) -> PendingWatchResolution? in
+                guard let uuid = UUID(uuidString: id) else { return nil }
+                return db.pendingWatchResolutions.first { $0.id == uuid }
+            }
+
+            guard !resources.isEmpty else {
+                persistAllQueues()
+                break
+            }
+            let body = try JSONSerialization.data(withJSONObject: ["resources": resources])
+            let json = try await BacklotHTTPClient.postJSON(
+                path: "api/playbill/sync/push/",
+                body: body
+            )
+            guard epoch == accountEpoch else { return didPush }
+            if let rev = json["serverRevision"] as? Int {
+                lastServerRevision = rev
+            }
+            for resource in resources.keys {
+                removeSent(
+                    resource: resource,
+                    upsertIDs: upsertSent[resource] ?? [],
+                    deleteIDs: deleteSent[resource] ?? []
+                )
+            }
+            persistAllQueues()
+            didPush = true
+            if !hasPendingQueues() { break }
         }
 
         if didPush {
@@ -383,69 +936,15 @@ public enum BacklotPlaybillSync {
         return didPush
     }
 
-    private static func postActivityMutations(upserts: [WatchActivity], deletes: [UUID]) async throws {
-        let encoder = PlaybillJSON.makeEncoder()
-        var bodyObject: [String: Any] = [:]
-        if !upserts.isEmpty {
-            let encoded = try encoder.encode(upserts)
-            bodyObject["upserts"] = try JSONSerialization.jsonObject(with: encoded)
+    private static func fetchStatus(includeCounts: Bool) async throws -> Status {
+        let path = includeCounts ? "api/playbill/status/" : "api/playbill/sync/"
+        let json = try await BacklotHTTPClient.getJSON(path: path)
+        let rev = json["serverRevision"] as? Int ?? 0
+        var activityCount: Int?
+        if let counts = json["counts"] as? [String: Any] {
+            activityCount = counts["activities"] as? Int
         }
-        if !deletes.isEmpty {
-            bodyObject["deletes"] = deletes.map(\.uuidString)
-        }
-        let body = try JSONSerialization.data(withJSONObject: bodyObject)
-        let json = try await BacklotHTTPClient.postJSON(path: "api/playbill/activities/", body: body)
-        if let rev = json["serverRevision"] as? Int {
-            lastServerRevision = rev
-        }
-    }
-
-    private static func loadPersistedDeletes() {
-        let raw = UserDefaults.standard.stringArray(forKey: pendingDeletesKey) ?? []
-        for value in raw {
-            if let id = UUID(uuidString: value) {
-                pendingDeletedActivityIDs.insert(id)
-            }
-        }
-    }
-
-    private static func persistPendingDeletes() {
-        UserDefaults.standard.set(
-            pendingDeletedActivityIDs.map(\.uuidString).sorted(),
-            forKey: pendingDeletesKey
-        )
-    }
-
-    private static func loadPersistedResumeDeletes() {
-        let raw = UserDefaults.standard.stringArray(forKey: pendingResumeDeletesKey) ?? []
-        pendingResumeDeleteKeys.formUnion(raw)
-    }
-
-    private static func persistPendingResumeDeletes() {
-        UserDefaults.standard.set(
-            Array(pendingResumeDeleteKeys).sorted(),
-            forKey: pendingResumeDeletesKey
-        )
-    }
-
-    private static func postUpserts<T: Encodable>(path: String, values: [T]) async throws {
-        let encoder = PlaybillJSON.makeEncoder()
-        let encoded = try encoder.encode(values)
-        let array = try JSONSerialization.jsonObject(with: encoded)
-        let body = try JSONSerialization.data(withJSONObject: ["upserts": array])
-        let json = try await BacklotHTTPClient.postJSON(path: path, body: body)
-        if let rev = json["serverRevision"] as? Int {
-            lastServerRevision = rev
-        }
-    }
-
-    private static func fetchStatus() async throws -> Status {
-        let json = try await BacklotHTTPClient.getJSON(path: "api/playbill/status/")
-        if let rev = json["serverRevision"] as? Int {
-            lastServerRevision = rev
-        }
-        let counts = json["counts"] as? [String: Any] ?? [:]
-        return Status(activityCount: (counts["activities"] as? Int) ?? 0)
+        return Status(serverRevision: rev, activityCount: activityCount)
     }
 
     public struct SyncResult: Sendable {
@@ -455,6 +954,7 @@ public enum BacklotPlaybillSync {
     }
 
     private struct Status {
-        var activityCount: Int
+        var serverRevision: Int
+        var activityCount: Int?
     }
 }

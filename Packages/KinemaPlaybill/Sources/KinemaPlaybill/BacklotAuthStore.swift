@@ -82,6 +82,7 @@ public enum BacklotAuthStore {
 
         let json = try await sendAuthJSON(request)
         try persistTokens(email: trimmedEmail, json: json)
+        BacklotPlaybillSync.resetForAccountChange()
     }
 
     public static func register(email: String, password: String) async throws {
@@ -108,6 +109,7 @@ public enum BacklotAuthStore {
 
         let json = try await sendAuthJSON(request, createdOK: true)
         try persistTokens(email: trimmedEmail, json: json)
+        BacklotPlaybillSync.resetForAccountChange()
     }
 
     /// Backward-compatible alias.
@@ -115,9 +117,35 @@ public enum BacklotAuthStore {
         try await signIn(email: username, password: password)
     }
 
+    private static var refreshInFlight: Task<String, Error>?
+
+    private static func clearLocalSession() {
+        try? FileManager.default.removeItem(at: storeURL())
+        BacklotPlaybillSync.resetForAccountChange()
+    }
+
+    /// Sign out locally immediately, then revoke the refresh token best-effort.
     public static func signOut() {
-        let url = storeURL()
-        try? FileManager.default.removeItem(at: url)
+        let auth = load()
+        clearLocalSession()
+        guard let refresh = auth?.refreshToken, !refresh.isEmpty,
+              let url = endpointURL("api/auth/logout/") else { return }
+        Task {
+            await revokeSession(url: url, refreshToken: refresh)
+        }
+    }
+
+    private static func revokeSession(url: URL, refreshToken: String) async {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 10
+        guard let body = try? JSONSerialization.data(withJSONObject: ["refresh": refreshToken]) else {
+            return
+        }
+        request.httpBody = body
+        _ = try? await URLSession.shared.data(for: request)
     }
 
     public static func validAccessToken() async throws -> String {
@@ -135,6 +163,18 @@ public enum BacklotAuthStore {
 
     @discardableResult
     public static func refreshAccessToken() async throws -> String {
+        if let task = refreshInFlight {
+            return try await task.value
+        }
+        let task = Task { @MainActor in
+            try await performRefresh()
+        }
+        refreshInFlight = task
+        defer { refreshInFlight = nil }
+        return try await task.value
+    }
+
+    private static func performRefresh() async throws -> String {
         guard let refresh = load()?.refreshToken, !refresh.isEmpty else {
             throw BacklotClientError.notSignedIn
         }
@@ -152,7 +192,7 @@ public enum BacklotAuthStore {
         let (data, response) = try await perform(request)
         guard let http = response as? HTTPURLResponse else { throw BacklotClientError.invalidResponse }
         if http.statusCode == 401 {
-            signOut()
+            clearLocalSession()
             throw BacklotClientError.notSignedIn
         }
         guard (200...299).contains(http.statusCode) else {
@@ -166,7 +206,10 @@ public enum BacklotAuthStore {
 
         var auth = load() ?? AuthFile(username: "", accessToken: "", refreshToken: refresh, accessExpiresAt: nil)
         auth.accessToken = access
-        auth.refreshToken = refresh
+        // Rotation is enabled on Backlot; persist the new refresh token.
+        if let rotated = json["refresh"] as? String, !rotated.isEmpty {
+            auth.refreshToken = rotated
+        }
         auth.accessExpiresAt = Date().addingTimeInterval(12 * 60 * 60)
         save(auth)
         return access

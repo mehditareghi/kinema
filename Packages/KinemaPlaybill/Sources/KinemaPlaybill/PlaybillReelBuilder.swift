@@ -272,25 +272,13 @@ public enum PlaybillDurationFormatter {
 
     public static func compact(hours: Double) -> String {
         guard hours.isFinite, hours > 0 else { return "0m" }
-        if hours < 1 {
-            return "\(max(1, Int((hours * 60).rounded())))m"
-        }
-        if hours < hoursPerDay {
-            let decimals = hours >= 10 ? 0 : 1
-            let value = (hours * pow(10, Double(decimals))).rounded() / pow(10, Double(decimals))
-            if decimals == 0 { return "\(Int(value))h" }
-            return String(format: "%.\(decimals)fh", value)
-        }
-        return compound(hours: hours)
-    }
-
-    private static func compound(hours: Double) -> String {
-        var remaining = Int((hours * 60).rounded())
+        var remaining = max(1, Int((hours * 60).rounded()))
         let units: [(label: String, minutes: Int)] = [
             ("y", Int(hoursPerYear * 60)),
             ("mo", Int(hoursPerMonth * 60)),
             ("d", Int(hoursPerDay * 60)),
-            ("h", 60)
+            ("h", 60),
+            ("m", 1)
         ]
         var parts: [String] = []
         for unit in units {

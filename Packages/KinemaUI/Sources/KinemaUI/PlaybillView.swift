@@ -445,6 +445,7 @@ struct PlaybillTimelineTab: View {
     @State private var sections: [PlaybillProgrammeSection] = []
     @State private var historyDays: [PlaybillTimelineSection] = []
     @State private var isLoading = true
+    @State private var continuingDays = PlaybillProgrammeBuilder.defaultContinuingDays
     @State private var playbillToken: UUID?
     @State private var feedSyncTask: Task<Void, Never>?
 
@@ -463,7 +464,8 @@ struct PlaybillTimelineTab: View {
                     if !sections.allSatisfy(\.items.isEmpty) {
                         PlaybillProgrammeTimeline(
                             sections: sections,
-                            viewModel: viewModel
+                            viewModel: viewModel,
+                            onMarked: { refreshProgrammeLocally() }
                         )
                     }
 
@@ -476,6 +478,10 @@ struct PlaybillTimelineTab: View {
             .padding(.top, 18)
             .padding(.bottom, 44)
             .animation(.spring(response: 0.45, dampingFraction: 0.88), value: sections.map(\.id))
+            .animation(
+                .spring(response: 0.45, dampingFraction: 0.88),
+                value: sections.flatMap(\.items).map { "\($0.id)|\($0.nextEpisode.id)" }
+            )
             .animation(.spring(response: 0.45, dampingFraction: 0.88), value: historyDays.map(\.id))
         }
         .scrollContentBackground(.hidden)
@@ -485,6 +491,11 @@ struct PlaybillTimelineTab: View {
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
                 case .playbillUpdated:
+                    refreshProgrammeLocally()
+                    reloadProgrammeDebounced(warm: true)
+                case .playbillSynced:
+                    // Push landed — re-fetch server-ranked sections now that the
+                    // server has the same watch state as this device.
                     reloadProgrammeDebounced(warm: true)
                 case .watchProgressUpdated:
                     reloadProgrammeDebounced(warm: false)
@@ -541,9 +552,11 @@ struct PlaybillTimelineTab: View {
         }
         let (payload, _) = await PlaybillProgrammeBuilder.load(forceNetwork: forceNetwork)
         guard !Task.isCancelled else { return }
+        continuingDays = payload.continuingDays
         let next = payload.sections
         let sameIDs = sections.map(\.id) == next.map(\.id)
-            && sections.flatMap(\.items).map(\.id) == next.flatMap(\.items).map(\.id)
+            && sections.flatMap(\.items).map { "\($0.id)|\($0.nextEpisode.id)" }
+                == next.flatMap(\.items).map { "\($0.id)|\($0.nextEpisode.id)" }
             && sections.flatMap(\.items).map(\.nextEpisode.posterPath) == next.flatMap(\.items).map(\.nextEpisode.posterPath)
         if sameIDs {
             sections = next
@@ -555,6 +568,20 @@ struct PlaybillTimelineTab: View {
         refreshHistory()
         isLoading = false
         await PlaybillWidgetSnapshotPublisher.publish()
+    }
+
+    /// Apply local watch facts immediately so the stamped card is replaced by
+    /// the next episode (or removed) without waiting for the Backlot round-trip.
+    private func refreshProgrammeLocally() {
+        let local = PlaybillProgrammeBuilder.buildLocal(continuingDays: continuingDays)
+        let current = PlaybillProgrammePayload(continuingDays: continuingDays, sections: sections)
+        let merged = PlaybillProgrammeBuilder.merge(server: current, local: local)
+        if merged.sections != sections {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                sections = merged.sections
+            }
+        }
+        refreshHistory()
     }
 
     private func refreshHistory() {

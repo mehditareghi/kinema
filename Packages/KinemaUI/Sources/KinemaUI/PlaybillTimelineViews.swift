@@ -12,6 +12,7 @@ import UIKit
 struct PlaybillProgrammeTimeline: View {
     let sections: [PlaybillProgrammeSection]
     @Bindable var viewModel: PlayerViewModel
+    var onMarked: () -> Void
 
     private var isAllEmpty: Bool { sections.allSatisfy(\.items.isEmpty) }
 
@@ -26,7 +27,7 @@ struct PlaybillProgrammeTimeline: View {
             }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.84), value: sections.map(\.id))
-        .animation(.spring(response: 0.42, dampingFraction: 0.84), value: sections.flatMap(\.items).map(\.id))
+        .animation(.spring(response: 0.42, dampingFraction: 0.84), value: sections.flatMap(\.items).map(\.cardIdentity))
     }
 
     private var emptyState: some View {
@@ -70,12 +71,14 @@ struct PlaybillProgrammeTimeline: View {
             }
 
             VStack(spacing: 8) {
-                ForEach(section.items) { item in
+                ForEach(section.items, id: \.cardIdentity) { item in
                     PlaybillUpNextShowCard(
                         feed: item.asShowFeed,
                         episode: item.nextEpisode,
                         viewModel: viewModel,
-                        onMarked: {}
+                        daysSinceLastWatch: item.daysSinceLastWatch,
+                        staleNudge: item.staleNudge,
+                        onMarked: onMarked
                     )
                     .transition(
                         .asymmetric(
@@ -98,13 +101,27 @@ struct PlaybillProgrammeTimeline: View {
     }
 }
 
+private extension PlaybillProgrammeItem {
+    /// Identity changes when the show advances to its next episode, so the row
+    /// animates as a replacement and fresh card state is created.
+    var cardIdentity: String { "\(id)|\(nextEpisode.id)" }
+}
+
 struct PlaybillUpNextShowCard: View {
     let feed: PlaybillShowFeed
     let episode: CatalogEntry
     @Bindable var viewModel: PlayerViewModel
+    var daysSinceLastWatch: Int? = nil
+    var staleNudge: Bool? = nil
     var onMarked: () -> Void
 
     @State private var isStamping = false
+
+    private var staleDays: Int? {
+        guard let days = daysSinceLastWatch, days > 0 else { return nil }
+        if staleNudge == true || days >= 14 { return days }
+        return nil
+    }
 
     /// Prefer the episode still only — never flip between poster/backdrop aspect.
     private var stillPath: String? {
@@ -150,6 +167,12 @@ struct PlaybillUpNextShowCard: View {
                                     .padding(.vertical, 2)
                                     .background(KinemaTheme.brass.opacity(0.14), in: Capsule())
                             }
+                            if let days = staleDays {
+                                Text(staleLabel(for: days))
+                                    .font(KinemaType.micro)
+                                    .foregroundStyle(KinemaTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -191,6 +214,9 @@ struct PlaybillUpNextShowCard: View {
         .opacity(isStamping ? 0.55 : 1)
         .offset(x: isStamping ? 12 : 0)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: isStamping)
+        .onChange(of: episode.id) { _, _ in
+            isStamping = false
+        }
     }
 
     private var episodeCode: String {
@@ -200,9 +226,16 @@ struct PlaybillUpNextShowCard: View {
         return "Episode"
     }
 
+    private func staleLabel(for days: Int) -> String {
+        if days >= 365 { return "Haven’t watched in \(days / 365)y" }
+        if days >= 60 { return "Haven’t watched in \(days / 30)mo" }
+        return "Haven’t watched in \(days)d"
+    }
+
     private func stamp() {
         guard let season = episode.seasonNumber, let number = episode.episodeNumber else { return }
         guard PlaybillShowProgress.episodeAvailability(for: episode, in: feed.show.id).canMarkWatched else { return }
+        guard !isStamping else { return }
         #if os(iOS)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #endif
@@ -210,15 +243,32 @@ struct PlaybillUpNextShowCard: View {
             isStamping = true
         }
         _ = PlaybillStore.upsertCatalog(episode)
+        let marked = PlaybillShowProgress.markEpisodeWatched(
+            showTargetID: feed.show.id,
+            season: season,
+            episode: number,
+            includePriorUnwatched: false
+        )
+        guard marked else {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                isStamping = false
+            }
+            return
+        }
+        // Local Playbill facts already changed synchronously — let the timeline
+        // replace this card with the next episode immediately.
+        onMarked()
+        Task { @MainActor in
+            // Safety net for cards that stay in place (e.g. no next episode yet).
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            guard !Task.isCancelled, isStamping else { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                isStamping = false
+            }
+        }
+        // Tracking reconciliation can hit TMDB; never block the visual update.
         Task {
-            _ = PlaybillShowProgress.markEpisodeWatched(
-                showTargetID: feed.show.id,
-                season: season,
-                episode: number,
-                includePriorUnwatched: false
-            )
             _ = await PlaybillShowProgress.reconcileTrackingState(for: feed.show.id, allowNetwork: true)
-            await MainActor.run { onMarked() }
         }
     }
 }

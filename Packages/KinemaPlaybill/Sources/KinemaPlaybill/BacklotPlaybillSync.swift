@@ -1,4 +1,5 @@
 import Foundation
+import KinemaCore
 
 /// Production sync: paginated resource pulls + small batch upserts.
 /// Local `playbill.json` is a cache. No full-diary snapshot download/upload.
@@ -376,6 +377,9 @@ public enum BacklotPlaybillSync {
             }
         }
 
+        if didPush {
+            EventBus.shared.emit(.playbillSynced)
+        }
         return didPush
     }
 

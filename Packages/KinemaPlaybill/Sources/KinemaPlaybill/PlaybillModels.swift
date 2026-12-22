@@ -790,6 +790,11 @@ public struct PlaybillProgrammeItem: Identifiable, Sendable, Equatable, Codable 
     public let lastWatchedAt: Date?
     public let trackedStatus: TrackedShowStatus?
     public let hasEpisodeMetadata: Bool
+    /// Server ranking score (recency decay + recent touch + continuity).
+    public let rankScore: Double?
+    public let daysSinceLastWatch: Int?
+    /// True when the show has been waiting long enough to resurface as a nudge.
+    public let staleNudge: Bool?
 
     public init(
         id: String,
@@ -799,7 +804,10 @@ public struct PlaybillProgrammeItem: Identifiable, Sendable, Equatable, Codable 
         watchedEpisodeCount: Int? = nil,
         lastWatchedAt: Date? = nil,
         trackedStatus: TrackedShowStatus? = nil,
-        hasEpisodeMetadata: Bool = true
+        hasEpisodeMetadata: Bool = true,
+        rankScore: Double? = nil,
+        daysSinceLastWatch: Int? = nil,
+        staleNudge: Bool? = nil
     ) {
         self.id = id
         self.show = show
@@ -809,6 +817,9 @@ public struct PlaybillProgrammeItem: Identifiable, Sendable, Equatable, Codable 
         self.lastWatchedAt = lastWatchedAt
         self.trackedStatus = trackedStatus
         self.hasEpisodeMetadata = hasEpisodeMetadata
+        self.rankScore = rankScore
+        self.daysSinceLastWatch = daysSinceLastWatch
+        self.staleNudge = staleNudge
     }
 
     public var asShowFeed: PlaybillShowFeed {

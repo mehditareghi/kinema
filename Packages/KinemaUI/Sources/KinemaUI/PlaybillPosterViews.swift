@@ -1126,7 +1126,7 @@ struct PlaybillShowDetailView: View {
     @State private var isLoading = true
     @State private var watchedEpisodeIDs: Set<String> = []
     @State private var episodeWatchStats: [String: PlaybillEpisodeWatchStats] = [:]
-    @State private var expandedSeasons: Set<Int> = []
+    @State private var selectedSeasonNumber: Int?
     @State private var didFinishInitialLoad = false
     /// Watch-date edits can change latest/repeat UI without changing the set of
     /// watched episode IDs. Keep an explicit revision so those rows still redraw.
@@ -1558,15 +1558,32 @@ struct PlaybillShowDetailView: View {
     @ViewBuilder
     private var seasonsBlock: some View {
         if !seasonRows.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                KinemaSectionTitle("Episodes", systemImage: "list.number")
-                Text("Tap a season to expand it, then tap an episode to mark watched or open history.")
-                    .font(KinemaType.metadata)
-                    .foregroundStyle(KinemaTheme.secondaryText)
-            }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    KinemaSectionTitle("Episodes", systemImage: "list.number")
+                    Spacer(minLength: 8)
+                    Text("\(watchedEpisodeIDs.count) watched")
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.brass)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
+                }
 
-            ForEach(seasonRows, id: \.season.seasonNumber) { row in
-                seasonCard(row)
+                if seasonRows.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(seasonRows, id: \.season.seasonNumber) { row in
+                                seasonPill(row)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+
+                if let row = selectedSeasonRow {
+                    selectedSeasonSection(row)
+                }
             }
         } else if !isLoading {
             Label(
@@ -1585,97 +1602,164 @@ struct PlaybillShowDetailView: View {
         }
     }
 
-    private func seasonCard(
+    private var selectedSeasonRow: (season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])? {
+        if let selectedSeasonNumber,
+           let row = seasonRows.first(where: { $0.season.seasonNumber == selectedSeasonNumber }) {
+            return row
+        }
+        return seasonRows.first
+    }
+
+    private func seasonWatchedCount(
         _ row: (season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])
-    ) -> some View {
-        let seasonNumber = row.season.seasonNumber
-        let isExpanded = expandedSeasons.contains(seasonNumber)
-        let watchedCount = row.episodes.filter { episode in
+    ) -> Int {
+        row.episodes.filter { episode in
             watchedEpisodeIDs.contains(
                 CatalogEntry.episodeID(
                     showTmdbID: show.tmdbID,
-                    season: seasonNumber,
+                    season: row.season.seasonNumber,
                     episode: episode.episodeNumber
                 )
             )
         }.count
+    }
+
+    private func seasonPillTitle(_ season: TMDBSeasonSummary) -> String {
+        season.seasonNumber == 0 ? "Specials" : "Season \(season.seasonNumber)"
+    }
+
+    private func seasonHeaderTitle(_ season: TMDBSeasonSummary) -> String {
+        if season.seasonNumber == 0 { return "Specials" }
+        if let name = season.name, !name.isEmpty, name != "Season \(season.seasonNumber)" {
+            return name
+        }
+        return "Season \(season.seasonNumber)"
+    }
+
+    private func seasonYearRange(
+        _ row: (season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])
+    ) -> String? {
+        let years = row.episodes.compactMap { $0.airDate }.map {
+            Calendar.current.component(.year, from: $0)
+        }
+        guard let minYear = years.min(), let maxYear = years.max() else { return nil }
+        return minYear == maxYear ? "\(minYear)" : "\(minYear)–\(maxYear)"
+    }
+
+    private func seasonPill(
+        _ row: (season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])
+    ) -> some View {
+        let seasonNumber = row.season.seasonNumber
+        let isSelected = (selectedSeasonNumber ?? seasonRows.first?.season.seasonNumber) == seasonNumber
+        let watchedCount = seasonWatchedCount(row)
         let totalCount = max(row.episodes.count, row.season.episodeCount)
-        let title: String = {
-            if seasonNumber == 0 { return "Specials" }
-            if let name = row.season.name, !name.isEmpty, name != "Season \(seasonNumber)" {
-                return name
-            }
-            return "Season \(seasonNumber)"
-        }()
-        let fraction = totalCount > 0 ? Double(watchedCount) / Double(totalCount) : 0
+        let fraction = totalCount > 0 ? min(max(Double(watchedCount) / Double(totalCount), 0), 1) : 0
+        let isNextSeason = summary?.nextEpisode?.seasonNumber == seasonNumber
 
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    if isExpanded {
-                        expandedSeasons.remove(seasonNumber)
-                    } else {
-                        expandedSeasons.insert(seasonNumber)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                selectedSeasonNumber = seasonNumber
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Text(seasonPillTitle(row.season))
+                        .font(KinemaType.metadataStrong)
+                        .lineLimit(1)
+                    if isNextSeason {
+                        Circle()
+                            .fill(KinemaTheme.accent)
+                            .frame(width: 5, height: 5)
                     }
                 }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(KinemaTheme.brass)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 18)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title)
-                            .font(KinemaType.labelStrong)
-                            .foregroundStyle(KinemaTheme.paper)
-                            .lineLimit(1)
-                        Text("\(watchedCount) of \(totalCount) watched · \(totalCount) episode\(totalCount == 1 ? "" : "s")")
+                HStack(spacing: 4) {
+                    Text("\(watchedCount)/\(totalCount)")
+                        .font(KinemaType.micro)
+                    Spacer(minLength: 0)
+                    if let range = seasonYearRange(row) {
+                        Text(range)
                             .font(KinemaType.micro)
-                            .foregroundStyle(KinemaTheme.secondaryText)
                             .lineLimit(1)
                     }
-
-                    Spacer(minLength: 8)
-
-                    ProgressView(value: min(max(fraction, 0), 1))
-                        .progressViewStyle(.linear)
-                        .tint(KinemaTheme.accent)
-                        .frame(width: 64)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(
-                    isExpanded
-                        ? KinemaTheme.raisedBackground
-                        : KinemaTheme.cardBackground,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(
-                            isExpanded ? KinemaTheme.accent.opacity(0.32) : KinemaTheme.hairline.opacity(0.65),
-                            lineWidth: 0.7
-                        )
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(KinemaTheme.hairline.opacity(0.35))
+                        Capsule()
+                            .fill(isSelected ? KinemaTheme.accent : KinemaTheme.brass)
+                            .frame(width: geometry.size.width * fraction)
+                    }
                 }
-                .contentShape(Rectangle())
+                .frame(height: 3)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(title), \(watchedCount) of \(totalCount) watched")
-            .accessibilityHint(isExpanded ? "Collapse season" : "Expand season")
+            .foregroundStyle(isSelected ? KinemaTheme.paper : KinemaTheme.secondaryText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(minWidth: 128, alignment: .leading)
+            .background(
+                isSelected ? KinemaTheme.accent.opacity(0.18) : KinemaTheme.cardBackground,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? KinemaTheme.accent.opacity(0.65) : KinemaTheme.hairline.opacity(0.55),
+                        lineWidth: isSelected ? 1.0 : 0.6
+                    )
+            }
+        }
+        .buttonStyle(PlaybillCardPressStyle())
+        .accessibilityLabel("\(seasonPillTitle(row.season)), \(watchedCount) of \(totalCount) watched")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
 
-            if isExpanded {
+    private func selectedSeasonSection(
+        _ row: (season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])
+    ) -> some View {
+        let seasonNumber = row.season.seasonNumber
+        let watchedCount = seasonWatchedCount(row)
+        let totalCount = max(row.episodes.count, row.season.episodeCount)
+        let isNextSeason = summary?.nextEpisode?.seasonNumber == seasonNumber
+        var subtitleParts = ["\(watchedCount) of \(totalCount) watched"]
+        if let range = seasonYearRange(row) {
+            subtitleParts.append(range)
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(seasonHeaderTitle(row.season))
+                        .font(KinemaType.cardTitle)
+                        .foregroundStyle(KinemaTheme.paper)
+                    Text(subtitleParts.joined(separator: " · "))
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                }
+                Spacer(minLength: 8)
+                if isNextSeason {
+                    Text("UP NEXT")
+                        .font(KinemaType.microBold)
+                        .foregroundStyle(KinemaTheme.brass)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(KinemaTheme.brass.opacity(0.14), in: Capsule())
+                }
+            }
+
+            if row.episodes.isEmpty {
+                Text("No episodes listed for this season.")
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+                    .padding(.vertical, 8)
+            } else {
                 LazyVStack(spacing: 8) {
                     ForEach(row.episodes, id: \.episodeNumber) { episode in
                         episodeRow(season: seasonNumber, episode: episode)
                     }
                 }
-                .padding(.top, 10)
-                .padding(.leading, 12)
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .transition(.opacity)
     }
 
     private func episodeRow(season: Int, episode: TMDBEpisodeSummary) -> some View {
@@ -1703,14 +1787,7 @@ struct PlaybillShowDetailView: View {
             return episode.airDate != nil
         }()
 
-        return Button {
-            if watched {
-                episodeHistoryRequest = PlaybillEpisodeHistoryRequest(entry: entry, startAdding: false)
-            } else if canMark {
-                requestMark(season: season, episode: episode.episodeNumber, episodeID: episodeID)
-            }
-        } label: {
-            HStack(spacing: 12) {
+        return HStack(spacing: 12) {
                 PlaybillPosterThumb(
                     path: still,
                     kind: usesStill ? .episode : .tvShow,
@@ -1795,13 +1872,49 @@ struct PlaybillShowDetailView: View {
                     PlaybillRepeatBadge(count: repeatCount, scale: .row)
                 }
 
-                Image(systemName: watched ? "checkmark.circle.fill" : (canMark ? "circle" : "calendar.badge.clock"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(
-                        watched ? KinemaTheme.accent
-                        : (canMark ? KinemaTheme.secondaryText.opacity(0.35) : KinemaTheme.brass.opacity(0.8))
-                    )
-                    .frame(width: 28, height: 36)
+                Button {
+                    if watched {
+                        episodeHistoryRequest = PlaybillEpisodeHistoryRequest(
+                            entry: entry,
+                            startAdding: false
+                        )
+                    } else if canMark {
+                        requestMark(
+                            season: season,
+                            episode: episode.episodeNumber,
+                            episodeID: episodeID
+                        )
+                    }
+                } label: {
+                    Image(systemName: watched ? "checkmark.circle.fill" : (canMark ? "circle" : "calendar.badge.clock"))
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(
+                            watched ? KinemaTheme.accent
+                            : (canMark ? KinemaTheme.paper : KinemaTheme.brass.opacity(0.8))
+                        )
+                        .frame(width: 40, height: 40)
+                        .background(
+                            (watched ? KinemaTheme.accent : KinemaTheme.raisedBackground).opacity(watched ? 0.18 : 1),
+                            in: Circle()
+                        )
+                        .overlay {
+                            Circle()
+                                .strokeBorder(
+                                    watched ? KinemaTheme.accent.opacity(0.45) : KinemaTheme.hairline.opacity(0.65),
+                                    lineWidth: 0.7
+                                )
+                        }
+                }
+                .buttonStyle(.plain)
+                .disabled(!watched && !canMark)
+                .opacity(!watched && !canMark ? 0.55 : 1)
+                .accessibilityLabel(
+                    watched
+                        ? "View watch history for \(String(format: "S%02dE%02d", season, episode.episodeNumber))"
+                        : (canMark
+                           ? "Mark \(String(format: "S%02dE%02d", season, episode.episodeNumber)) watched"
+                           : "Episode has not aired yet")
+                )
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -1813,11 +1926,7 @@ struct PlaybillShowDetailView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(KinemaTheme.hairline.opacity(watched ? 0.4 : 0.65), lineWidth: 0.6)
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PlaybillCardPressStyle())
         .id("\(episodeID):history:\(watchHistoryRevision)")
-        .accessibilityHint(watched ? "View watch history" : (canMark ? "Mark episode watched" : "This episode has not aired yet"))
         .contextMenu {
             if hasLocalMedia {
                 Button {
@@ -1955,13 +2064,11 @@ struct PlaybillShowDetailView: View {
             nextEpisodeAirDate: next?.episodeAirDate,
             missedAiredCount: missed
         )
-        if expandedSeasons.isEmpty {
+        if selectedSeasonNumber == nil {
             let preferred = next?.seasonNumber
                 ?? cachedRows.first(where: { $0.season.seasonNumber > 0 })?.season.seasonNumber
                 ?? cachedRows.first?.season.seasonNumber
-            if let preferred {
-                expandedSeasons = [preferred]
-            }
+            selectedSeasonNumber = preferred
         }
         isLoading = false
     }
@@ -1980,13 +2087,12 @@ struct PlaybillShowDetailView: View {
         seasonRows = fetchedSeasons
         watchedEpisodeIDs = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
         episodeWatchStats = PlaybillStore.episodeWatchStats(for: displayShow)
-        if expandedSeasons.isEmpty {
+        if selectedSeasonNumber == nil
+            || !fetchedSeasons.contains(where: { $0.season.seasonNumber == selectedSeasonNumber }) {
             let preferred = fetchedSummary?.nextEpisode?.seasonNumber
                 ?? fetchedSeasons.first(where: { $0.season.seasonNumber > 0 })?.season.seasonNumber
                 ?? fetchedSeasons.first?.season.seasonNumber
-            if let preferred {
-                expandedSeasons = [preferred]
-            }
+            selectedSeasonNumber = preferred
         }
         isLoading = false
     }

@@ -1126,6 +1126,8 @@ struct PlaybillListDetailView: View {
     @State private var tasteRanking: [String] = []
     @State private var showRename = false
     @State private var renamedListName = ""
+    @State private var confirmsDeleteList = false
+    @State private var pendingListItemRemoval: PlaybillListEntry?
 
     private var accent: Color { KinemaTheme.accent }
 
@@ -1150,8 +1152,7 @@ struct PlaybillListDetailView: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button(role: .destructive) {
-                                    PlaybillStore.removeFromList(listID: list.id, targetID: entry.entry.id)
-                                    reload()
+                                    pendingListItemRemoval = entry
                                 } label: {
                                     Label(KinemaCopy.playbillRemoveFromList, systemImage: "trash")
                                 }
@@ -1186,8 +1187,7 @@ struct PlaybillListDetailView: View {
                             Label("Rename list", systemImage: "pencil")
                         }
                         Button(role: .destructive) {
-                            PlaybillStore.deleteList(id: list.id)
-                            dismiss()
+                            confirmsDeleteList = true
                         } label: {
                             Label("Delete list", systemImage: "trash")
                         }
@@ -1223,6 +1223,42 @@ struct PlaybillListDetailView: View {
             #if os(macOS)
             .frame(minWidth: 320)
             #endif
+        }
+        .confirmationDialog(
+            "Remove from list?",
+            isPresented: Binding(
+                get: { pendingListItemRemoval != nil },
+                set: { if !$0 { pendingListItemRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(KinemaCopy.playbillRemoveFromList, role: .destructive) {
+                if let entry = pendingListItemRemoval {
+                    PlaybillStore.removeFromList(listID: list.id, targetID: entry.entry.id)
+                    reload()
+                }
+                pendingListItemRemoval = nil
+            }
+            Button(KinemaCopy.cancel, role: .cancel) {
+                pendingListItemRemoval = nil
+            }
+        } message: {
+            if let entry = pendingListItemRemoval {
+                Text("\"\(entry.entry.title)\" will be removed from \(list.name). Your Playbill stays intact.")
+            }
+        }
+        .confirmationDialog(
+            "Delete list?",
+            isPresented: $confirmsDeleteList,
+            titleVisibility: .visible
+        ) {
+            Button("Delete list", role: .destructive) {
+                PlaybillStore.deleteList(id: list.id)
+                dismiss()
+            }
+            Button(KinemaCopy.cancel, role: .cancel) {}
+        } message: {
+            Text("\"\(list.name)\" and its items will be deleted. Titles in your Playbill are not affected.")
         }
     }
 

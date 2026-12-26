@@ -2270,16 +2270,13 @@ struct PlaybillShowDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.45))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(KinemaTheme.brass.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                    .strokeBorder(KinemaTheme.brass.opacity(0.28), lineWidth: 0.7)
             }
             .contentShape(Rectangle())
         }

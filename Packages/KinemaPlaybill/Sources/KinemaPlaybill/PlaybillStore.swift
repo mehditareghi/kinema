@@ -569,8 +569,8 @@ public enum PlaybillStore {
     }
 
     public static func continueItems(limit: Int = 40) -> [PlaybillContinueItem] {
-        // Drop finish-time ghosts (~98%) so Continue never resurrects a completed watch.
-        scrubSupersededPlaybackProgress()
+        // Pure read: filter finish-time ghosts here instead of mutating and
+        // queueing sync deletes just because a list was rendered.
         let db = load()
         let items = db.playbackProgress.compactMap { targetID, progress -> PlaybillContinueItem? in
             guard progress.hasPartialResume,
@@ -872,22 +872,34 @@ public enum PlaybillStore {
         guard !entries.isEmpty else { return 0 }
         var db = load()
         var changedIDs: [String] = []
+        var localTimestampChanged = false
         for entry in entries {
             let existing = db.catalog[entry.id]
-            var normalized = entry
-            if let existing {
-                normalized.cachedAt = existing.cachedAt
-            }
-            let changed = existing == nil || normalized != existing
             let resolved = existing.map { mergeCatalogEntry(existing: $0, incoming: entry) } ?? entry
-            db.catalog[resolved.id] = resolved
-            if changed {
-                changedIDs.append(resolved.id)
+            if let existing {
+                var comparable = resolved
+                comparable.cachedAt = existing.cachedAt
+                if comparable == existing {
+                    // Only cachedAt moved — refresh locally, never queue a sync.
+                    if resolved.cachedAt != existing.cachedAt {
+                        var locallyUpdated = existing
+                        locallyUpdated.cachedAt = resolved.cachedAt
+                        db.catalog[entry.id] = locallyUpdated
+                        localTimestampChanged = true
+                    }
+                    continue
+                }
             }
+            db.catalog[resolved.id] = resolved
+            changedIDs.append(resolved.id)
         }
-        save(db)
-        for id in changedIDs {
-            KinemaPlaybillSync.noteCatalogChanged(id)
+        if !changedIDs.isEmpty {
+            save(db)
+            for id in changedIDs {
+                KinemaPlaybillSync.noteCatalogChanged(id)
+            }
+        } else if localTimestampChanged {
+            save(db, notifyRemote: false)
         }
         return changedIDs.count
     }

@@ -88,11 +88,15 @@ public enum MediaWatchCoordinator {
     }
 
     /// Record in-progress playback to the file store and Playbill (when the title is identifiable).
+    /// Periodic progress ticks should pass `updatePlaybill: false`; Playbill resume
+    /// progress is persisted and synced on pause/stop/close instead of every few
+    /// seconds.
     public static func recordProgress(
         item: MediaItem,
         position: TimeInterval,
         duration: TimeInterval,
-        notify: Bool = true
+        notify: Bool = true,
+        updatePlaybill: Bool = true
     ) {
         WatchProgressStore.record(
             item: item,
@@ -101,7 +105,7 @@ public enum MediaWatchCoordinator {
             notify: false
         )
 
-        if let targetID = PlaybillMatcher.inferredTargetID(for: item.url) {
+        if updatePlaybill, let targetID = PlaybillMatcher.inferredTargetID(for: item.url) {
             PlaybillStore.updatePlaybackProgress(
                 targetID: targetID,
                 position: position,

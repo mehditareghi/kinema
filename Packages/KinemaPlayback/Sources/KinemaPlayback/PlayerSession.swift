@@ -2126,13 +2126,15 @@ public final class PlayerSession: PlaybackEngine {
         let now = Date()
         guard now.timeIntervalSince(lastProgressSave) >= 15 else { return }
         lastProgressSave = now
-        // Silent + async — notifying the library UI / writing JSON on the main
-        // thread was hitching playback every save interval.
+        // Lightweight periodic save: only the small progress store. Playbill
+        // resume is saved/synced on pause, stop, or teardown so playback never
+        // pays for rewriting the full diary every 15 seconds.
         MediaWatchCoordinator.recordProgress(
             item: item,
             position: info.position,
             duration: info.duration,
-            notify: false
+            notify: false,
+            updatePlaybill: false
         )
         if !shouldDeferPassivePlaybillScrobble() {
             Task {

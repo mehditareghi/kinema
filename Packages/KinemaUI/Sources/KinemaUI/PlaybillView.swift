@@ -223,7 +223,7 @@ public struct PlaybillView: View {
         pendingIdentificationCount = PlaybillStore.pendingWatchResolutions().count
         syncSignedIn = KinemaAuthStore.isSignedIn
         syncErrorMessage = KinemaPlaybillSync.lastError
-        syncPendingCount = KinemaPlaybillSync.pendingChangeCount
+        syncPendingCount = KinemaPlaybillSync.pendingVisibleChangeCount
     }
 
     private func scheduleNewEpisodeBadgeRefresh() {

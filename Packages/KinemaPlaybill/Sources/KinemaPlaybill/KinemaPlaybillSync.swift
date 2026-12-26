@@ -97,7 +97,7 @@ public enum KinemaPlaybillSync {
         return storedLastSyncedAt
     }
 
-    /// Local changes still waiting to push for the current account.
+    /// Local changes still waiting to push for the current account (all queues).
     public static var pendingChangeCount: Int {
         loadPersistedQueues()
         return pendingActivityIDs.count + pendingDeletedActivityIDs.count
@@ -108,6 +108,19 @@ public enum KinemaPlaybillSync {
             + pendingListItemIDs.count + pendingDeletedListItemIDs.count
             + pendingMemoryKeys.count + pendingDeletedMemoryKeys.count
             + pendingSnapshotKeys.count + pendingDeletedSnapshotKeys.count
+            + pendingMediaLinkIDs.count + pendingDeletedMediaLinkIDs.count
+            + pendingResolutionIDs.count + pendingDeletedResolutionIDs.count
+    }
+
+    /// User-meaningful edits still waiting to push. Internal metadata caches,
+    /// snapshots, memories, and periodic resume progress sync silently and must
+    /// not surface as "changes waiting to sync".
+    public static var pendingVisibleChangeCount: Int {
+        loadPersistedQueues()
+        return pendingActivityIDs.count + pendingDeletedActivityIDs.count
+            + pendingTrackedIDs.count + pendingDeletedTrackedIDs.count
+            + pendingListIDs.count + pendingDeletedListIDs.count
+            + pendingListItemIDs.count + pendingDeletedListItemIDs.count
             + pendingMediaLinkIDs.count + pendingDeletedMediaLinkIDs.count
             + pendingResolutionIDs.count + pendingDeletedResolutionIDs.count
     }
@@ -531,8 +544,19 @@ public enum KinemaPlaybillSync {
             pendingResolutionIDs.insert(id)
             persistStrings(pendingResolutionIDs, key: pendingUpsertsKey)
         }
-        EventBus.shared.emit(.playbillUpdated)
+        if shouldNotifyUI(resource) {
+            EventBus.shared.emit(.playbillUpdated)
+        }
         scheduleFlush()
+    }
+
+    private static func shouldNotifyUI(_ resource: QueueResource) -> Bool {
+        switch resource {
+        case .catalog, .snapshots, .resume, .memories:
+            return false
+        case .activity, .tracked, .lists, .listItems, .mediaLinks, .pendingResolution:
+            return true
+        }
     }
 
     private static func markDeleted(_ id: String, resource: QueueResource) {
@@ -590,7 +614,9 @@ public enum KinemaPlaybillSync {
             pendingDeletedResolutionIDs.insert(id)
             persistStrings(pendingDeletedResolutionIDs, key: pendingDeletesKey)
         }
-        EventBus.shared.emit(.playbillUpdated)
+        if shouldNotifyUI(resource) {
+            EventBus.shared.emit(.playbillUpdated)
+        }
         scheduleFlush()
     }
 

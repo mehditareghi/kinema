@@ -187,7 +187,7 @@ struct KinemaSignInForm: View {
 struct KinemaSyncStatusView: View {
     @State private var isSignedIn = KinemaAuthStore.isSignedIn
     @State private var isSyncing = KinemaPlaybillSync.isSyncInProgress
-    @State private var pendingCount = KinemaPlaybillSync.pendingChangeCount
+    @State private var pendingCount = KinemaPlaybillSync.pendingVisibleChangeCount
     @State private var lastSyncedAt = KinemaPlaybillSync.lastSyncedAt
     @State private var lastError = KinemaPlaybillSync.lastError
     @State private var eventToken: UUID?
@@ -287,7 +287,7 @@ struct KinemaSyncStatusView: View {
     private func refreshState() {
         isSignedIn = KinemaAuthStore.isSignedIn
         isSyncing = KinemaPlaybillSync.isSyncInProgress
-        pendingCount = KinemaPlaybillSync.pendingChangeCount
+        pendingCount = KinemaPlaybillSync.pendingVisibleChangeCount
         lastSyncedAt = KinemaPlaybillSync.lastSyncedAt
         lastError = KinemaPlaybillSync.lastError
     }

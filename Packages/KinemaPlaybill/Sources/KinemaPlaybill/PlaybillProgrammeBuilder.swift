@@ -253,12 +253,13 @@ public enum PlaybillProgrammeBuilder {
                 daysSinceLastWatch: daysSince,
                 staleNudge: (daysSince ?? 0) >= staleNudgeDays
             )
-            if let last, last >= cutoff {
-                continuing.append(item)
-            } else if feed.missedCount > 1 || last != nil {
-                catchUp.append(item)
-            } else {
+            if last == nil {
+                // Never started: keep separate from shows the user paused.
                 ready.append(item)
+            } else if let last, last >= cutoff {
+                continuing.append(item)
+            } else {
+                catchUp.append(item)
             }
         }
 
@@ -279,7 +280,7 @@ public enum PlaybillProgrammeBuilder {
             sections.append(.init(
                 id: "catchUp",
                 title: "Catch up",
-                subtitle: "Waiting for a return — recently stalled shows and easy re-entries first.",
+                subtitle: "Started earlier, left waiting — easy re-entries first.",
                 items: catchUp
             ))
         }
@@ -287,7 +288,7 @@ public enum PlaybillProgrammeBuilder {
             sections.append(.init(
                 id: "readyToStart",
                 title: "Ready to start",
-                subtitle: "Aired and available — you haven’t opened these yet.",
+                subtitle: "Not started yet — aired episodes are waiting.",
                 items: ready
             ))
         }

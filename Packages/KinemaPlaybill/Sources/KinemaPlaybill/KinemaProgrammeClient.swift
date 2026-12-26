@@ -57,7 +57,7 @@ public enum KinemaProgrammeClient {
     }
 
     private static func cacheName() -> String {
-        "programme-\(KinemaAuthStore.accountStorageKey).json"
+        "programme-v2-\(KinemaAuthStore.accountStorageKey).json"
     }
 
     public static func fetch(continuingDays: Int = 14) async throws -> PlaybillProgrammePayload {

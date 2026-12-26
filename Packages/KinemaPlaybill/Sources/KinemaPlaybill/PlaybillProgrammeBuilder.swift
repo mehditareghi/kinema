@@ -12,27 +12,107 @@ public enum PlaybillProgrammeBuilder {
     private static let continuityTargetWatches = 8.0
     private static let staleNudgeDays = 14
 
+    /// Passive views show cached data for this long before a background refresh
+    /// is considered. Explicit mutations/sync invalidate immediately.
+    public static let cacheTTL: TimeInterval = 15 * 60
+    private static let retryCooldown: TimeInterval = 60
+
+    private static var memoryPayload: PlaybillProgrammePayload?
+    private static var memoryPayloadAt: Date?
+    private static var memoryPayloadAccount: String?
+    private static var cacheDirty = false
+    private static var lastNetworkAttemptAt: Date?
+
+    /// Synchronous, network-free payload for the first frame. Merges the local
+    /// Playbill so recent local changes never flash away behind stale server rows.
+    public static func snapshot(continuingDays: Int = defaultContinuingDays) -> PlaybillProgrammePayload {
+        let local = buildLocal(continuingDays: continuingDays)
+        if KinemaAuthStore.isSignedIn, let server = cachedServerPayload(continuingDays: continuingDays) {
+            return merge(server: server, local: local)
+        }
+        return local
+    }
+
+    /// Mark the server programme cache dirty. Called on local Playbill changes,
+    /// completed syncs, and account changes. The last payload stays visible
+    /// while the next refresh runs (stale-while-revalidate).
+    public static func invalidate() {
+        cacheDirty = true
+        lastNetworkAttemptAt = nil
+    }
+
+    public static func needsRefresh(
+        continuingDays: Int = defaultContinuingDays,
+        now: Date = Date()
+    ) -> Bool {
+        guard KinemaAuthStore.isSignedIn else { return false }
+        guard networkAttemptAllowed(now: now) else { return false }
+        if cacheDirty { return true }
+        guard let cached = cachedServerEntry(continuingDays: continuingDays) else { return true }
+        let fetchedAt = cached.at ?? .distantPast
+        return now.timeIntervalSince(fetchedAt) >= cacheTTL
+    }
+
     public static func load(
         continuingDays: Int = defaultContinuingDays,
         forceNetwork: Bool = false
     ) async -> (payload: PlaybillProgrammePayload, source: KinemaProgrammeClient.Source) {
         let local = buildLocal(continuingDays: continuingDays)
-        if KinemaAuthStore.isSignedIn {
-            do {
-                let (payload, source) = try await KinemaProgrammeClient.load(
-                    continuingDays: continuingDays,
-                    forceNetwork: forceNetwork
-                )
-                return (merge(server: payload, local: local), source)
-            } catch {
-                if !local.sections.isEmpty { return (local, .cache) }
-                if let cached = KinemaProgrammeClient.cached() {
-                    return (merge(server: cached, local: local), .cache)
-                }
-                return (local, .cache)
-            }
+        guard KinemaAuthStore.isSignedIn else {
+            return (local, .cache)
         }
-        return (local, .cache)
+        let cached = cachedServerPayload(continuingDays: continuingDays)
+        let shouldFetch = forceNetwork || needsRefresh(continuingDays: continuingDays)
+        guard shouldFetch else {
+            if let cached { return (merge(server: cached, local: local), .cache) }
+            return (local, .cache)
+        }
+
+        let account = KinemaAuthStore.accountStorageKey
+        lastNetworkAttemptAt = Date()
+        do {
+            let payload = try await KinemaProgrammeClient.fetch(continuingDays: continuingDays)
+            guard KinemaAuthStore.accountStorageKey == account else {
+                return (buildLocal(continuingDays: continuingDays), .cache)
+            }
+            KinemaProgrammeClient.saveCache(payload)
+            memoryPayload = payload
+            memoryPayloadAt = Date()
+            memoryPayloadAccount = account
+            cacheDirty = false
+            return (merge(server: payload, local: local), .network)
+        } catch {
+            if let cached { return (merge(server: cached, local: local), .cache) }
+            return (local, .cache)
+        }
+    }
+
+    private static func cachedServerEntry(
+        continuingDays: Int
+    ) -> (payload: PlaybillProgrammePayload, at: Date?)? {
+        let account = KinemaAuthStore.accountStorageKey
+        if let memoryPayload,
+           memoryPayloadAccount == account,
+           memoryPayload.continuingDays == continuingDays {
+            return (memoryPayload, memoryPayloadAt)
+        }
+        if let disk = KinemaProgrammeClient.cached(),
+           disk.continuingDays == continuingDays {
+            memoryPayload = disk
+            memoryPayloadAt = KinemaProgrammeClient.cacheDate()
+            memoryPayloadAccount = account
+            return (disk, memoryPayloadAt)
+        }
+        return nil
+    }
+
+    private static func cachedServerPayload(continuingDays: Int) -> PlaybillProgrammePayload? {
+        cachedServerEntry(continuingDays: continuingDays)?.payload
+    }
+
+    private static func networkAttemptAllowed(now: Date = Date()) -> Bool {
+        guard let last = lastNetworkAttemptAt else { return true }
+        return now.timeIntervalSince(last) >= retryCooldown
     }
 
     /// Prefer Kinema order, but reconcile with local facts: if the server still

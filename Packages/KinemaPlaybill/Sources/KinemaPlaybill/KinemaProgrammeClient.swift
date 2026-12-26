@@ -43,7 +43,21 @@ public enum KinemaProgrammeClient {
     }
 
     public static func cached() -> PlaybillProgrammePayload? {
-        read(PlaybillProgrammePayload.self, name: "programme.json")
+        read(PlaybillProgrammePayload.self, name: cacheName())
+    }
+
+    public static func cacheDate() -> Date? {
+        let url = cacheDirectory().appendingPathComponent(cacheName())
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return attrs?[.modificationDate] as? Date
+    }
+
+    public static func saveCache(_ payload: PlaybillProgrammePayload) {
+        try? writeCache(payload)
+    }
+
+    private static func cacheName() -> String {
+        "programme-\(KinemaAuthStore.accountStorageKey).json"
     }
 
     public static func fetch(continuingDays: Int = 14) async throws -> PlaybillProgrammePayload {
@@ -62,7 +76,7 @@ public enum KinemaProgrammeClient {
 
     private static func writeCache(_ value: PlaybillProgrammePayload) throws {
         try PlaybillJSON.makeEncoder().encode(value).write(
-            to: cacheDirectory().appendingPathComponent("programme.json"),
+            to: cacheDirectory().appendingPathComponent(cacheName()),
             options: .atomic
         )
     }

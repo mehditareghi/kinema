@@ -122,6 +122,52 @@ public enum PlaybillScheduleBuilder {
         }
     }
 
+    /// Passive views show cached data for this long before a background refresh
+    /// is considered. Explicit mutations/sync invalidate immediately.
+    public static let cacheTTL: TimeInterval = 15 * 60
+    private static let retryCooldown: TimeInterval = 60
+
+    private static var memoryDays: [String: [PlaybillScheduleDay]] = [:]
+    private static var memoryFetchedAt: [String: Date] = [:]
+    private static var memoryAccount: [String: String] = [:]
+    private static var invalidationGeneration = 0
+    private static var loadedGeneration: [String: Int] = [:]
+    private static var lastAttemptAt: [String: Date] = [:]
+
+    /// Synchronous, network-free days for the first frame.
+    public static func snapshot(
+        horizonDays: Int = defaultHorizonDays,
+        lookbackDays: Int = defaultLookbackDays
+    ) -> [PlaybillScheduleDay] {
+        if KinemaAuthStore.isSignedIn,
+           let cached = cachedServerDays(horizonDays: horizonDays, lookbackDays: lookbackDays) {
+            return cached
+        }
+        return build(horizonDays: horizonDays, lookbackDays: lookbackDays)
+    }
+
+    public static func invalidate() {
+        invalidationGeneration += 1
+        lastAttemptAt.removeAll()
+    }
+
+    public static func needsRefresh(
+        horizonDays: Int = defaultHorizonDays,
+        lookbackDays: Int = defaultLookbackDays,
+        now: Date = Date()
+    ) -> Bool {
+        guard KinemaAuthStore.isSignedIn else { return false }
+        let key = cacheKey(horizonDays, lookbackDays)
+        guard networkAttemptAllowed(key: key, now: now) else { return false }
+        if (loadedGeneration[key] ?? 0) != invalidationGeneration { return true }
+        guard let cached = cachedServerEntry(
+            horizonDays: horizonDays,
+            lookbackDays: lookbackDays
+        ) else { return true }
+        let fetchedAt = cached.at ?? .distantPast
+        return now.timeIntervalSince(fetchedAt) >= cacheTTL
+    }
+
     /// Prefer Kinema when it has rows; never let an empty server wipe a richer local map.
     public static func load(
         horizonDays: Int = defaultHorizonDays,
@@ -129,27 +175,90 @@ public enum PlaybillScheduleBuilder {
         forceNetwork: Bool = false
     ) async -> (days: [PlaybillScheduleDay], source: KinemaScheduleClient.Source) {
         let local = build(horizonDays: horizonDays, lookbackDays: lookbackDays)
-        if KinemaAuthStore.isSignedIn {
-            do {
-                let (payload, source) = try await KinemaScheduleClient.load(
-                    horizonDays: horizonDays,
-                    lookbackDays: lookbackDays,
-                    forceNetwork: forceNetwork
-                )
-                let serverDays = localizeTitles(payload.days)
-                if serverDays.isEmpty, !local.isEmpty {
-                    return (local, .cache)
-                }
-                return (serverDays, source)
-            } catch {
-                if !local.isEmpty { return (local, .cache) }
-                if let cached = KinemaScheduleClient.cached(horizonDays: horizonDays, lookbackDays: lookbackDays) {
-                    return (localizeTitles(cached.days), .cache)
-                }
-                return (local, .cache)
-            }
+        guard KinemaAuthStore.isSignedIn else {
+            return (local, .cache)
         }
-        return (local, .cache)
+        let cached = cachedServerDays(horizonDays: horizonDays, lookbackDays: lookbackDays)
+        let shouldFetch = forceNetwork || needsRefresh(
+            horizonDays: horizonDays,
+            lookbackDays: lookbackDays
+        )
+        guard shouldFetch else {
+            if let cached { return (cached, .cache) }
+            return (local, .cache)
+        }
+
+        let key = cacheKey(horizonDays, lookbackDays)
+        let account = KinemaAuthStore.accountStorageKey
+        lastAttemptAt[key] = Date()
+        do {
+            let payload = try await KinemaScheduleClient.fetch(
+                horizonDays: horizonDays,
+                lookbackDays: lookbackDays
+            )
+            guard KinemaAuthStore.accountStorageKey == account else {
+                return (build(horizonDays: horizonDays, lookbackDays: lookbackDays), .cache)
+            }
+            KinemaScheduleClient.saveCache(
+                payload,
+                horizonDays: horizonDays,
+                lookbackDays: lookbackDays
+            )
+            let serverDays = localizeTitles(payload.days)
+            memoryDays[key] = serverDays
+            memoryFetchedAt[key] = Date()
+            memoryAccount[key] = account
+            loadedGeneration[key] = invalidationGeneration
+            if serverDays.isEmpty, !local.isEmpty {
+                return (local, .network)
+            }
+            return (serverDays, .network)
+        } catch {
+            if let cached { return (cached, .cache) }
+            return (local, .cache)
+        }
+    }
+
+    private static func cacheKey(_ horizonDays: Int, _ lookbackDays: Int) -> String {
+        "\(horizonDays):\(lookbackDays)"
+    }
+
+    private static func cachedServerEntry(
+        horizonDays: Int,
+        lookbackDays: Int
+    ) -> (days: [PlaybillScheduleDay], at: Date?)? {
+        let key = cacheKey(horizonDays, lookbackDays)
+        let account = KinemaAuthStore.accountStorageKey
+        if let days = memoryDays[key], memoryAccount[key] == account {
+            return (days, memoryFetchedAt[key])
+        }
+        if let disk = KinemaScheduleClient.cached(
+            horizonDays: horizonDays,
+            lookbackDays: lookbackDays
+        ) {
+            let days = localizeTitles(disk.days)
+            let at = KinemaScheduleClient.cacheDate(
+                horizonDays: horizonDays,
+                lookbackDays: lookbackDays
+            )
+            memoryDays[key] = days
+            if let at { memoryFetchedAt[key] = at }
+            memoryAccount[key] = account
+            return (days, at)
+        }
+        return nil
+    }
+
+    private static func cachedServerDays(
+        horizonDays: Int,
+        lookbackDays: Int
+    ) -> [PlaybillScheduleDay]? {
+        cachedServerEntry(horizonDays: horizonDays, lookbackDays: lookbackDays)?.days
+    }
+
+    private static func networkAttemptAllowed(key: String, now: Date = Date()) -> Bool {
+        guard let last = lastAttemptAt[key] else { return true }
+        return now.timeIntervalSince(last) >= retryCooldown
     }
 
     private static func scheduleWarmPriority(_ status: TrackedShowStatus) -> Int {

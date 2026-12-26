@@ -714,12 +714,19 @@ struct PlaybillTimelineSimpleRow: View {
 
 /// Upcoming air calendar only — already-aired episodes belong in Up next.
 struct PlaybillOnTheAirTab: View {
-    @State private var days: [PlaybillScheduleDay] = []
+    @State private var days: [PlaybillScheduleDay]
     @State private var isWarming = false
-    @State private var usedCacheFallback = false
+    @State private var manualRefreshError: String?
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var playbillToken: UUID?
     @State private var syncTask: Task<Void, Never>?
+
+    @MainActor
+    init() {
+        _days = State(
+            initialValue: PlaybillScheduleBuilder.snapshot(horizonDays: 30, lookbackDays: 0)
+        )
+    }
 
     private var calendar: Calendar { .current }
 
@@ -737,8 +744,8 @@ struct PlaybillOnTheAirTab: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 header
 
-                if !connectivity.isOnline || usedCacheFallback {
-                    airNotice
+                if let manualRefreshError {
+                    airNotice(manualRefreshError)
                 }
 
                 if isWarming && upcomingDays.isEmpty {
@@ -750,7 +757,9 @@ struct PlaybillOnTheAirTab: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 160, alignment: .leading)
                 } else if upcomingDays.isEmpty {
-                    if connectivity.isOnline && !usedCacheFallback {
+                    if !connectivity.isOnline {
+                        emptyCard("Offline · Air dates will refresh when you’re back online.")
+                    } else {
                         emptyCard("Nothing scheduled ahead. When a new episode drops, it’ll show up in Up next.")
                     }
                 } else {
@@ -766,15 +775,14 @@ struct PlaybillOnTheAirTab: View {
         .scrollContentBackground(.hidden)
         .scrollIndicators(.automatic)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .refreshable { await refresh(forceNetwork: true) }
-        .task { await refresh(forceNetwork: true) }
+        .refreshable { await refresh(forceNetwork: true, userInitiated: true) }
+        .task { await refresh(forceNetwork: false) }
         .onAppear {
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
-                case .playbillUpdated:
-                    reloadDebounced(warm: true)
-                case .watchProgressUpdated:
-                    reloadDebounced(warm: false)
+                case .playbillUpdated, .playbillSynced:
+                    PlaybillScheduleBuilder.invalidate()
+                    reloadDebounced()
                 default:
                     break
                 }
@@ -816,22 +824,17 @@ struct PlaybillOnTheAirTab: View {
         }
     }
 
-    private var airNotice: some View {
-        Label(
-            !connectivity.isOnline
-                ? "Offline · Showing saved air dates. Pull to refresh when you’re back online."
-                : "Couldn’t refresh air dates. Showing saved schedule · Pull to refresh.",
-            systemImage: !connectivity.isOnline ? "wifi.slash" : "exclamationmark.arrow.triangle.2.circlepath"
-        )
-        .font(KinemaType.metadata)
-        .foregroundStyle(KinemaTheme.secondaryText)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(KinemaTheme.brass.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(KinemaTheme.brass.opacity(0.24), lineWidth: 0.6)
-        }
+    private func airNotice(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+            .font(KinemaType.metadata)
+            .foregroundStyle(KinemaTheme.secondaryText)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(KinemaTheme.brass.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.brass.opacity(0.24), lineWidth: 0.6)
+            }
     }
 
     private func emptyCard(_ message: String) -> some View {
@@ -847,10 +850,18 @@ struct PlaybillOnTheAirTab: View {
             }
     }
 
-    private func refresh(forceNetwork: Bool) async {
-        // Fast path: never TMDB-warm the whole library on Air open — Kinema owns the calendar.
-        if days.isEmpty, let cached = KinemaScheduleClient.cached(horizonDays: 30, lookbackDays: 0) {
-            days = PlaybillScheduleBuilder.localizeTitles(cached.days)
+    private func refresh(forceNetwork: Bool, userInitiated: Bool = false) async {
+        if days.isEmpty {
+            // Synchronous cache/local paint on first frame — no spinner on tab switch.
+            days = PlaybillScheduleBuilder.snapshot(horizonDays: 30, lookbackDays: 0)
+        }
+        let shouldRefresh = forceNetwork || PlaybillScheduleBuilder.needsRefresh(
+            horizonDays: 30,
+            lookbackDays: 0
+        )
+        guard shouldRefresh, forceNetwork || connectivity.isOnline else {
+            isWarming = false
+            return
         }
         isWarming = days.isEmpty
         let (loaded, source) = await PlaybillScheduleBuilder.load(
@@ -862,24 +873,27 @@ struct PlaybillOnTheAirTab: View {
             isWarming = false
             return
         }
-        usedCacheFallback = source == .cache && connectivity.isOnline && KinemaAuthStore.isSignedIn
-        if loaded.map(\.id) != days.map(\.id) {
-            days = loaded
-        } else {
-            // Same day buckets — still update items but without spring thrash.
-            days = loaded
+        if userInitiated {
+            manualRefreshError = source == .network
+                ? nil
+                : "Couldn’t refresh air dates. Showing saved schedule."
+        } else if source == .network {
+            manualRefreshError = nil
         }
+        days = loaded
         isWarming = false
-        await PlaybillAirAlertScheduler.refresh()
-        await PlaybillWidgetSnapshotPublisher.publish()
+        if source == .network {
+            await PlaybillAirAlertScheduler.refresh()
+            await PlaybillWidgetSnapshotPublisher.publish()
+        }
     }
 
-    private func reloadDebounced(warm: Bool) {
+    private func reloadDebounced() {
         syncTask?.cancel()
         syncTask = Task {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
-            await refresh(forceNetwork: warm)
+            await refresh(forceNetwork: false)
         }
     }
 }

@@ -53,6 +53,23 @@ public enum KinemaScheduleClient {
         read(PlaybillSchedulePayload.self, name: cacheName(horizonDays, lookbackDays))
     }
 
+    public static func cacheDate(
+        horizonDays: Int = PlaybillScheduleBuilder.defaultHorizonDays,
+        lookbackDays: Int = PlaybillScheduleBuilder.defaultLookbackDays
+    ) -> Date? {
+        let url = cacheDirectory().appendingPathComponent(cacheName(horizonDays, lookbackDays))
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return attrs?[.modificationDate] as? Date
+    }
+
+    public static func saveCache(
+        _ payload: PlaybillSchedulePayload,
+        horizonDays: Int = PlaybillScheduleBuilder.defaultHorizonDays,
+        lookbackDays: Int = PlaybillScheduleBuilder.defaultLookbackDays
+    ) {
+        try? writeCache(payload, horizonDays: horizonDays, lookbackDays: lookbackDays)
+    }
+
     public static func fetch(
         horizonDays: Int = PlaybillScheduleBuilder.defaultHorizonDays,
         lookbackDays: Int = PlaybillScheduleBuilder.defaultLookbackDays
@@ -74,7 +91,7 @@ public enum KinemaScheduleClient {
     }
 
     private static func cacheName(_ horizonDays: Int, _ lookbackDays: Int) -> String {
-        "schedule-\(horizonDays)-lb\(lookbackDays).json"
+        "schedule-\(KinemaAuthStore.accountStorageKey)-\(horizonDays)-lb\(lookbackDays).json"
     }
 
     private static func cacheDirectory() -> URL {

@@ -538,14 +538,27 @@ public struct PlaybillView: View {
 
 struct PlaybillTimelineTab: View {
     @Bindable var viewModel: PlayerViewModel
-    @State private var sections: [PlaybillProgrammeSection] = []
-    @State private var historyDays: [PlaybillTimelineSection] = []
-    @State private var isLoading = true
-    @State private var usedOfflineFallback = false
+    @State private var sections: [PlaybillProgrammeSection]
+    @State private var historyDays: [PlaybillTimelineSection]
+    @State private var isLoading: Bool
+    @State private var manualRefreshError: String?
     @State private var connectivity = PlaybillConnectivity.shared
-    @State private var continuingDays = PlaybillProgrammeBuilder.defaultContinuingDays
+    @State private var continuingDays: Int
     @State private var playbillToken: UUID?
     @State private var feedSyncTask: Task<Void, Never>?
+
+    @MainActor
+    init(viewModel: PlayerViewModel) {
+        self.viewModel = viewModel
+        let snapshot = PlaybillProgrammeBuilder.snapshot()
+        let history = PlaybillTimelineBuilder
+            .buildContinueAndHistory(limitHistory: 40)
+            .filter { $0.kind == .history }
+        _sections = State(initialValue: snapshot.sections)
+        _historyDays = State(initialValue: history)
+        _isLoading = State(initialValue: snapshot.sections.isEmpty && history.isEmpty)
+        _continuingDays = State(initialValue: snapshot.continuingDays)
+    }
 
     private var isEmpty: Bool {
         !isLoading && sections.allSatisfy(\.items.isEmpty) && historyDays.isEmpty
@@ -557,14 +570,14 @@ struct PlaybillTimelineTab: View {
                 if isLoading && sections.isEmpty && historyDays.isEmpty {
                     loadingProgramme
                 } else if isEmpty {
-                    if !connectivity.isOnline || usedOfflineFallback {
-                        timelineNotice
+                    if !connectivity.isOnline {
+                        offlineEmptyTimeline
                     } else {
                         emptyTimeline
                     }
                 } else {
-                    if !connectivity.isOnline || usedOfflineFallback {
-                        timelineNotice
+                    if let manualRefreshError {
+                        refreshNotice(manualRefreshError)
                     }
                     if !sections.allSatisfy(\.items.isEmpty) {
                         PlaybillProgrammeTimeline(
@@ -591,20 +604,19 @@ struct PlaybillTimelineTab: View {
         }
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .refreshable { await loadProgramme(forceNetwork: true) }
-        .task { await loadProgramme(forceNetwork: true) }
+        .refreshable { await loadProgramme(forceNetwork: true, userInitiated: true) }
+        .task { await loadProgramme(forceNetwork: false) }
         .onAppear {
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
                 case .playbillUpdated:
                     refreshProgrammeLocally()
-                    reloadProgrammeDebounced(warm: true)
+                    PlaybillProgrammeBuilder.invalidate()
+                    reloadProgrammeDebounced()
                 case .playbillSynced:
-                    // Push landed — re-fetch server-ranked sections now that the
-                    // server has the same watch state as this device.
-                    reloadProgrammeDebounced(warm: true)
-                case .watchProgressUpdated:
-                    reloadProgrammeDebounced(warm: false)
+                    // Push landed — server-ranked sections can now catch up.
+                    PlaybillProgrammeBuilder.invalidate()
+                    reloadProgrammeDebounced()
                 default:
                     break
                 }
@@ -626,21 +638,32 @@ struct PlaybillTimelineTab: View {
         .frame(maxWidth: .infinity, minHeight: 180)
     }
 
-    private var timelineNotice: some View {
+    private func refreshNotice(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+            .font(KinemaType.metadata)
+            .foregroundStyle(KinemaTheme.secondaryText)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(KinemaTheme.brass.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.brass.opacity(0.24), lineWidth: 0.6)
+            }
+    }
+
+    private var offlineEmptyTimeline: some View {
         Label(
-            !connectivity.isOnline
-                ? "Offline · Showing saved Up next rows. Pull to refresh when you’re back online."
-                : "Couldn’t refresh Up next. Showing saved rows · Pull to refresh.",
-            systemImage: !connectivity.isOnline ? "wifi.slash" : "exclamationmark.arrow.triangle.2.circlepath"
+            "Connect to load Up next. Saved Playbill data remains available offline.",
+            systemImage: "wifi.slash"
         )
-        .font(KinemaType.metadata)
+        .font(KinemaType.label)
         .foregroundStyle(KinemaTheme.secondaryText)
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(KinemaTheme.brass.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(KinemaTheme.brass.opacity(0.24), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
         }
     }
 
@@ -658,28 +681,41 @@ struct PlaybillTimelineTab: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func loadProgramme(forceNetwork: Bool) async {
-        if forceNetwork {
-            await PlaybillShowProgress.reconcileTrackedShowsIfNeeded()
+    private func loadProgramme(forceNetwork: Bool, userInitiated: Bool = false) async {
+        if sections.isEmpty {
+            // Paint synchronously from memory/disk cache (or local Playbill) so
+            // switching to the tab never flashes or forces a network round-trip.
+            let snapshot = PlaybillProgrammeBuilder.snapshot(continuingDays: continuingDays)
+            sections = snapshot.sections
+            continuingDays = snapshot.continuingDays
+            refreshHistory()
+            if !snapshot.sections.isEmpty { isLoading = false }
+        }
+
+        let shouldRefresh = forceNetwork || PlaybillProgrammeBuilder.needsRefresh(
+            continuingDays: continuingDays
+        )
+        guard shouldRefresh, forceNetwork || connectivity.isOnline else {
+            isLoading = false
+            return
         }
         if sections.isEmpty { isLoading = true }
-        // Prefer last Kinema payload so artwork doesn't flash through a local rebuild.
-        if sections.isEmpty {
-            refreshHistory()
-            if let cached = KinemaProgrammeClient.cached(), !cached.sections.isEmpty {
-                sections = cached.sections
-                isLoading = false
-            } else if !KinemaAuthStore.isSignedIn {
-                let local = PlaybillProgrammeBuilder.buildLocal()
-                if !local.sections.isEmpty {
-                    sections = local.sections
-                    isLoading = false
-                }
-            }
+
+        if KinemaAuthStore.isSignedIn {
+            await PlaybillShowProgress.reconcileTrackedShowsIfNeeded()
         }
-        let (payload, source) = await PlaybillProgrammeBuilder.load(forceNetwork: forceNetwork)
+        let (payload, source) = await PlaybillProgrammeBuilder.load(
+            continuingDays: continuingDays,
+            forceNetwork: forceNetwork
+        )
         guard !Task.isCancelled else { return }
-        usedOfflineFallback = source == .cache && connectivity.isOnline && KinemaAuthStore.isSignedIn
+        if userInitiated {
+            manualRefreshError = source == .network
+                ? nil
+                : "Couldn’t refresh Up next. Showing saved rows."
+        } else if source == .network {
+            manualRefreshError = nil
+        }
         continuingDays = payload.continuingDays
         let next = payload.sections
         let sameIDs = sections.map(\.id) == next.map(\.id)
@@ -695,7 +731,9 @@ struct PlaybillTimelineTab: View {
         }
         refreshHistory()
         isLoading = false
-        await PlaybillWidgetSnapshotPublisher.publish()
+        if source == .network {
+            await PlaybillWidgetSnapshotPublisher.publish()
+        }
     }
 
     /// Apply local watch facts immediately so the stamped card is replaced by
@@ -717,12 +755,12 @@ struct PlaybillTimelineTab: View {
             .filter { $0.kind == .history }
     }
 
-    private func reloadProgrammeDebounced(warm: Bool) {
+    private func reloadProgrammeDebounced() {
         feedSyncTask?.cancel()
         feedSyncTask = Task {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
-            await loadProgramme(forceNetwork: warm)
+            await loadProgramme(forceNetwork: false)
         }
     }
 }

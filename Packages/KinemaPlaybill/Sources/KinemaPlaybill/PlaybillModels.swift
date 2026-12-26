@@ -995,6 +995,16 @@ public struct PlaybillTimelineRow: Identifiable, Sendable {
     }
 }
 
+public struct PlaybillEpisodeWatchStats: Sendable, Equatable {
+    public let latestWatchedAt: Date?
+    public let watchCount: Int
+
+    public init(latestWatchedAt: Date?, watchCount: Int) {
+        self.latestWatchedAt = latestWatchedAt
+        self.watchCount = watchCount
+    }
+}
+
 public struct PlaybillShowProgressSummary: Sendable {
     public let show: CatalogEntry
     public let watchedEpisodeCount: Int

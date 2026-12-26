@@ -722,6 +722,44 @@ public enum PlaybillStore {
         return count > 1 ? count : 0
     }
 
+    /// One-pass watch stats per episode for a series detail screen.
+    /// Avoids filtering the entire diary once per episode row.
+    public static func episodeWatchStats(for show: CatalogEntry) -> [String: PlaybillEpisodeWatchStats] {
+        guard show.kind == .tvShow else { return [:] }
+        let db = load()
+        var rows: [String: (latest: WatchActivity, count: Int)] = [:]
+        for activity in db.activities where activity.completion == .full {
+            guard let episode = db.catalog[activity.targetID],
+                  episode.kind == .episode,
+                  Self.episode(episode, belongsTo: show) else { continue }
+            let canonicalID: String
+            if let season = episode.seasonNumber, let number = episode.episodeNumber {
+                canonicalID = CatalogEntry.episodeID(
+                    showTmdbID: show.tmdbID,
+                    season: season,
+                    episode: number
+                )
+            } else {
+                canonicalID = activity.targetID
+            }
+            if var existing = rows[canonicalID] {
+                existing.count += 1
+                if activity.watchedAt > existing.latest.watchedAt {
+                    existing.latest = activity
+                }
+                rows[canonicalID] = existing
+            } else {
+                rows[canonicalID] = (activity, 1)
+            }
+        }
+        return rows.mapValues {
+            PlaybillEpisodeWatchStats(
+                latestWatchedAt: $0.latest.watchedAt,
+                watchCount: $0.count
+            )
+        }
+    }
+
     public static func link(for mediaID: String) -> MediaLink? {
         load().mediaLinks.first { $0.mediaID == mediaID }
     }

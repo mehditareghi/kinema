@@ -1125,6 +1125,7 @@ struct PlaybillShowDetailView: View {
     @State private var seasonRows: [(season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])] = []
     @State private var isLoading = true
     @State private var watchedEpisodeIDs: Set<String> = []
+    @State private var episodeWatchStats: [String: PlaybillEpisodeWatchStats] = [:]
     /// Watch-date edits can change latest/repeat UI without changing the set of
     /// watched episode IDs. Keep an explicit revision so those rows still redraw.
     @State private var watchHistoryRevision = 0
@@ -1191,6 +1192,8 @@ struct PlaybillShowDetailView: View {
             showAlertsEnabled = PlaybillRemoteAlerts.isShowAlertEnabled(show.id)
             playbillToken = EventBus.shared.subscribe { event in
                 if case .playbillUpdated = event {
+                    // loadInitial already captures the final state for this open.
+                    guard !isLoading else { return }
                     refreshWatchedState()
                     Task { await refreshProgressState() }
                 }
@@ -1537,7 +1540,7 @@ struct PlaybillShowDetailView: View {
                         .tracking(1.0)
                         .foregroundStyle(KinemaTheme.brass)
 
-                    VStack(spacing: 8) {
+                    LazyVStack(spacing: 8) {
                         ForEach(row.episodes, id: \.episodeNumber) { episode in
                             episodeRow(season: row.season.seasonNumber, episode: episode)
                         }
@@ -1574,12 +1577,9 @@ struct PlaybillShowDetailView: View {
         let isNewEpisode = !watched && canMark && PlaybillShowProgress.isNewlyAired(episode.airDate)
         let entry = episodeCatalogEntry(season: season, episode: episode)
         let hasLocalMedia = PlaybillLibraryResolver.hasLinkedMedia(for: entry)
-        let latestWatch = PlaybillStore.activities(for: episodeID).first
-        let repeatCount = PlaybillStore.episodeRepeatWatchCount(
-            showTargetID: show.id,
-            season: season,
-            episode: episode.episodeNumber
-        )
+        let watchStat = episodeWatchStats[episodeID]
+        let latestWatchAt = watchStat?.latestWatchedAt
+        let repeatCount = (watchStat?.watchCount ?? 0) > 1 ? (watchStat?.watchCount ?? 0) : 0
         let still = episode.stillPath ?? show.backdropPath ?? show.posterPath
         let usesStill = episode.stillPath != nil || show.backdropPath != nil
 
@@ -1636,8 +1636,8 @@ struct PlaybillShowDetailView: View {
                             Text("Air date TBA")
                                 .font(KinemaType.micro)
                                 .foregroundStyle(KinemaTheme.secondaryText)
-                        } else if watched, let latestWatch {
-                            Text("Watched \(latestWatch.watchedAt.formatted(date: .abbreviated, time: .shortened))")
+                        } else if watched, let latestWatchAt {
+                            Text("Watched \(latestWatchAt.formatted(date: .abbreviated, time: .shortened))")
                                 .font(KinemaType.micro)
                                 .foregroundStyle(KinemaTheme.secondaryText)
                         } else if let airDate = episode.airDate {
@@ -1821,12 +1821,14 @@ struct PlaybillShowDetailView: View {
         summary = fetchedSummary
         seasonRows = fetchedSeasons
         watchedEpisodeIDs = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
+        episodeWatchStats = PlaybillStore.episodeWatchStats(for: displayShow)
         isLoading = false
     }
 
     private func refreshWatchedState() {
         watchHistoryRevision &+= 1
         watchedEpisodeIDs = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
+        episodeWatchStats = PlaybillStore.episodeWatchStats(for: displayShow)
         guard let current = summary else { return }
         summary = PlaybillShowProgressSummary(
             show: current.show,

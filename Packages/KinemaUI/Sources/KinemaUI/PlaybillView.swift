@@ -3066,6 +3066,37 @@ private enum PlaybillSeriesPreviewCache {
     }
 }
 
+private struct PlaybillMoviePreviewEntry {
+    var details: CatalogEntry?
+    var similar: [PlaybillSearchResult]
+    var fetchedAt: Date
+}
+
+@MainActor
+private enum PlaybillMoviePreviewCache {
+    static let ttl: TimeInterval = 30 * 60
+    private static var entries: [Int: PlaybillMoviePreviewEntry] = [:]
+
+    static func entry(for tmdbID: Int) -> PlaybillMoviePreviewEntry? {
+        guard let entry = entries[tmdbID],
+              Date().timeIntervalSince(entry.fetchedAt) < ttl
+        else { return nil }
+        return entry
+    }
+
+    static func store(
+        tmdbID: Int,
+        details: CatalogEntry?,
+        similar: [PlaybillSearchResult]
+    ) {
+        entries[tmdbID] = PlaybillMoviePreviewEntry(
+            details: details,
+            similar: similar,
+            fetchedAt: Date()
+        )
+    }
+}
+
 struct PlaybillAddSheet: View {
     let result: PlaybillSearchResult
     @Binding var watchedAt: Date
@@ -3080,16 +3111,21 @@ struct PlaybillAddSheet: View {
     @State private var seasonEpisodes: [Int: [TMDBEpisodeSummary]] = [:]
     @State private var loadingSeasonNumbers: Set<Int> = []
     @State private var isLoadingSeriesInfo = false
+    @State private var movieDetails: CatalogEntry?
+    @State private var similarMovies: [PlaybillSearchResult] = []
+    @State private var isLoadingMovieInfo = false
+    @State private var selectedSimilarMovie: PlaybillSearchResult?
 
     private var isSeries: Bool { result.kind == .tvShow }
     private var titleState: PlaybillTitleState { PlaybillStore.titleState(for: result) }
     private var alreadyInPlaybill: Bool { titleState.isExisting }
-    private var displayPosterPath: String? { seriesDetails?.posterPath ?? result.posterPath }
-    private var displayTitle: String { seriesDetails?.title ?? result.title }
-    private var displayYear: Int? { seriesDetails?.year ?? result.year }
-    private var displayRating: Double? { seriesDetails?.voteAverage ?? result.voteAverage }
+    private var previewDetails: CatalogEntry? { seriesDetails ?? movieDetails }
+    private var displayPosterPath: String? { previewDetails?.posterPath ?? result.posterPath }
+    private var displayTitle: String { previewDetails?.title ?? result.title }
+    private var displayYear: Int? { previewDetails?.year ?? result.year }
+    private var displayRating: Double? { previewDetails?.voteAverage ?? result.voteAverage }
     private var displayOverview: String? {
-        if let overview = seriesDetails?.overview, !overview.isEmpty { return overview }
+        if let overview = previewDetails?.overview, !overview.isEmpty { return overview }
         return result.overview
     }
 
@@ -3128,7 +3164,7 @@ struct PlaybillAddSheet: View {
                                 }
                                 .font(KinemaType.micro)
                             }
-                            if let genres = seriesDetails?.genres, !genres.isEmpty {
+                            if let genres = previewDetails?.genres, !genres.isEmpty {
                                 Text(genres.prefix(3).joined(separator: " · "))
                                     .font(KinemaType.micro)
                                     .foregroundStyle(KinemaTheme.brass.opacity(0.85))
@@ -3171,6 +3207,8 @@ struct PlaybillAddSheet: View {
 
                     if isSeries {
                         seriesInfoBlocks
+                    } else {
+                        movieInfoBlocks
                     }
 
                     if let errorMessage {
@@ -3243,8 +3281,68 @@ struct PlaybillAddSheet: View {
             if isSeries {
                 hydrateCachedSeriesInfo()
                 await loadSeriesInfo()
+            } else if result.kind == .movie {
+                hydrateCachedMovieInfo()
+                await loadMovieInfo()
             }
         }
+        .sheet(item: $selectedSimilarMovie) { similar in
+            NavigationStack {
+                PlaybillAddSheet(result: similar, watchedAt: $watchedAt, viewModel: viewModel)
+            }
+            #if os(iOS)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            #endif
+            #if os(macOS)
+            .frame(minWidth: 400)
+            #endif
+        }
+    }
+
+    private func hydrateCachedMovieInfo() {
+        guard movieDetails == nil, similarMovies.isEmpty,
+              let cached = PlaybillMoviePreviewCache.entry(for: result.tmdbID)
+        else { return }
+        movieDetails = cached.details ?? PlaybillStore.entry(for: result.id)
+        similarMovies = cached.similar
+    }
+
+    private func loadMovieInfo() async {
+        guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else { return }
+        if PlaybillMoviePreviewCache.entry(for: result.tmdbID) != nil { return }
+        if movieDetails == nil {
+            movieDetails = PlaybillStore.entry(for: result.id)
+        }
+        isLoadingMovieInfo = true
+        let loadedDetails: CatalogEntry?
+        let loadedSimilar: [PlaybillSearchResult]
+        do {
+            async let detailsTask = TMDBClient.fetchMovie(id: result.tmdbID)
+            async let similarTask = TMDBClient.recommendations(
+                kind: .movie,
+                tmdbID: result.tmdbID,
+                limit: 10
+            )
+            let resolved = try await (detailsTask, similarTask)
+            loadedDetails = resolved.0
+            loadedSimilar = resolved.1
+        } catch {
+            loadedDetails = try? await TMDBClient.fetchMovie(id: result.tmdbID)
+            loadedSimilar = (try? await TMDBClient.recommendations(
+                kind: .movie,
+                tmdbID: result.tmdbID,
+                limit: 10
+            )) ?? []
+        }
+        isLoadingMovieInfo = false
+        if let loadedDetails { movieDetails = loadedDetails }
+        similarMovies = loadedSimilar.filter { $0.kind == .movie }
+        PlaybillMoviePreviewCache.store(
+            tmdbID: result.tmdbID,
+            details: movieDetails,
+            similar: similarMovies
+        )
     }
 
     private func hydrateCachedSeriesInfo() {
@@ -3266,38 +3364,177 @@ struct PlaybillAddSheet: View {
         var id: String { label }
     }
 
-    private var seriesFacts: [PlaybillSeriesFact] {
+    private var previewFacts: [PlaybillSeriesFact] {
         var facts: [PlaybillSeriesFact] = []
-        if let status = seriesDetails?.seriesStatus, !status.isEmpty {
-            facts.append(PlaybillSeriesFact(label: "Status", value: status))
-        }
-        let seasonCount = seasonSummaries.filter { $0.seasonNumber > 0 }.count
-        if seasonCount > 0 {
-            facts.append(PlaybillSeriesFact(label: "Seasons", value: "\(seasonCount)"))
-        }
-        if let total = seriesDetails?.totalEpisodeCount, total > 0 {
-            facts.append(PlaybillSeriesFact(label: "Episodes", value: "\(total)"))
-        }
-        if let runtime = seriesDetails?.runtimeMinutes, runtime > 0 {
-            facts.append(PlaybillSeriesFact(label: "Episode length", value: "\(runtime) min"))
-        }
-        if let next = seriesDetails?.nextEpisodeAirDate {
-            facts.append(
-                PlaybillSeriesFact(
-                    label: "Next episode",
-                    value: next.formatted(date: .abbreviated, time: .omitted)
+        if isSeries {
+            if let status = seriesDetails?.seriesStatus, !status.isEmpty {
+                facts.append(PlaybillSeriesFact(label: "Status", value: status))
+            }
+            let seasonCount = seasonSummaries.filter { $0.seasonNumber > 0 }.count
+            if seasonCount > 0 {
+                facts.append(PlaybillSeriesFact(label: "Seasons", value: "\(seasonCount)"))
+            }
+            if let total = seriesDetails?.totalEpisodeCount, total > 0 {
+                facts.append(PlaybillSeriesFact(label: "Episodes", value: "\(total)"))
+            }
+            if let runtime = seriesDetails?.runtimeMinutes, runtime > 0 {
+                facts.append(PlaybillSeriesFact(label: "Episode length", value: "\(runtime) min"))
+            }
+            if let next = seriesDetails?.nextEpisodeAirDate {
+                facts.append(
+                    PlaybillSeriesFact(
+                        label: "Next episode",
+                        value: next.formatted(date: .abbreviated, time: .omitted)
+                    )
                 )
-            )
-        }
-        if let last = seriesDetails?.lastEpisodeAirDate {
-            facts.append(
-                PlaybillSeriesFact(
-                    label: "Last aired",
-                    value: last.formatted(date: .abbreviated, time: .omitted)
+            }
+            if let last = seriesDetails?.lastEpisodeAirDate {
+                facts.append(
+                    PlaybillSeriesFact(
+                        label: "Last aired",
+                        value: last.formatted(date: .abbreviated, time: .omitted)
+                    )
                 )
-            )
+            }
+        } else {
+            if let runtime = movieDetails?.runtimeMinutes, runtime > 0 {
+                facts.append(
+                    PlaybillSeriesFact(label: "Runtime", value: formattedRuntime(runtime))
+                )
+            }
+            if let rating = movieDetails?.voteAverage, rating > 0 {
+                facts.append(
+                    PlaybillSeriesFact(label: "TMDB rating", value: String(format: "★ %.1f", rating))
+                )
+            }
+            if let votes = movieDetails?.voteCount, votes > 0 {
+                facts.append(PlaybillSeriesFact(label: "Votes", value: compactCount(votes)))
+            }
+            if let year = movieDetails?.year {
+                facts.append(PlaybillSeriesFact(label: "Released", value: "\(year)"))
+            }
         }
         return facts
+    }
+
+    private func formattedRuntime(_ minutes: Int) -> String {
+        let hours = minutes / 60
+        let remainder = minutes % 60
+        if hours > 0 {
+            return remainder > 0 ? "\(hours)h \(remainder)m" : "\(hours)h"
+        }
+        return "\(minutes) min"
+    }
+
+    private func compactCount(_ value: Int) -> String {
+        if value >= 1_000_000 {
+            return String(format: "%.1fM", Double(value) / 1_000_000)
+        }
+        if value >= 1_000 {
+            return String(format: "%.1fK", Double(value) / 1_000)
+        }
+        return "\(value)"
+    }
+
+    @ViewBuilder
+    private var previewFactsGrid: some View {
+        if !previewFacts.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                KinemaSectionTitle(
+                    isSeries ? "About this series" : "About this film",
+                    systemImage: "info.circle"
+                )
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
+                    alignment: .leading,
+                    spacing: 8
+                ) {
+                    ForEach(previewFacts) { fact in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(fact.label.uppercased())
+                                .font(KinemaType.microBold)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                            Text(fact.value)
+                                .font(KinemaType.metadataStrong)
+                                .foregroundStyle(KinemaTheme.paper)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(KinemaTheme.hairline.opacity(0.5), lineWidth: 0.6)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var movieInfoBlocks: some View {
+        if isLoadingMovieInfo && movieDetails == nil && similarMovies.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Loading film details…")
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            previewFactsGrid
+            if !similarMovies.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    KinemaSectionTitle("More like this", systemImage: "sparkles")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(similarMovies) { item in
+                                Button {
+                                    selectedSimilarMovie = item
+                                } label: {
+                                    movieSimilarCard(item)
+                                }
+                                .buttonStyle(PlaybillCardPressStyle())
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+    }
+
+    private func movieSimilarCard(_ item: PlaybillSearchResult) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PlaybillPosterThumb(
+                path: item.posterPath,
+                kind: item.kind,
+                aspectOverride: PlaybillPosterLayout.posterAspect
+            )
+            .frame(width: 92, height: 138)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(item.title)
+                .font(KinemaType.metadataStrong)
+                .foregroundStyle(KinemaTheme.paper)
+                .lineLimit(2)
+                .frame(width: 92, alignment: .leading)
+            if item.year != nil || (item.voteAverage ?? 0) > 0 {
+                HStack(spacing: 4) {
+                    if let year = item.year {
+                        Text(String(year))
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    if let rating = item.voteAverage, rating > 0 {
+                        Text(String(format: "★ %.1f", rating))
+                            .foregroundStyle(KinemaTheme.brass)
+                    }
+                }
+                .font(KinemaType.micro)
+            }
+        }
+        .frame(width: 92, alignment: .topLeading)
     }
 
     @ViewBuilder
@@ -3311,36 +3548,7 @@ struct PlaybillAddSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            if !seriesFacts.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    KinemaSectionTitle("About this series", systemImage: "info.circle")
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
-                        alignment: .leading,
-                        spacing: 8
-                    ) {
-                        ForEach(seriesFacts) { fact in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(fact.label.uppercased())
-                                    .font(KinemaType.microBold)
-                                    .foregroundStyle(KinemaTheme.secondaryText)
-                                Text(fact.value)
-                                    .font(KinemaType.metadataStrong)
-                                    .foregroundStyle(KinemaTheme.paper)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(KinemaTheme.hairline.opacity(0.5), lineWidth: 0.6)
-                            }
-                        }
-                    }
-                }
-            }
+            previewFactsGrid
 
             if !seasonSummaries.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {

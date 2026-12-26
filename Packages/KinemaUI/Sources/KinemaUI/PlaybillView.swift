@@ -3032,6 +3032,40 @@ struct PlaybillSearchRow: View {
     }
 }
 
+private struct PlaybillSeriesPreviewEntry {
+    var details: CatalogEntry?
+    var seasons: [TMDBSeasonSummary]
+    var episodes: [Int: [TMDBEpisodeSummary]]
+    var fetchedAt: Date
+}
+
+@MainActor
+private enum PlaybillSeriesPreviewCache {
+    static let ttl: TimeInterval = 30 * 60
+    private static var entries: [Int: PlaybillSeriesPreviewEntry] = [:]
+
+    static func entry(for tmdbID: Int) -> PlaybillSeriesPreviewEntry? {
+        guard let entry = entries[tmdbID],
+              Date().timeIntervalSince(entry.fetchedAt) < ttl
+        else { return nil }
+        return entry
+    }
+
+    static func store(
+        tmdbID: Int,
+        details: CatalogEntry?,
+        seasons: [TMDBSeasonSummary],
+        episodes: [Int: [TMDBEpisodeSummary]]
+    ) {
+        entries[tmdbID] = PlaybillSeriesPreviewEntry(
+            details: details,
+            seasons: seasons,
+            episodes: episodes,
+            fetchedAt: Date()
+        )
+    }
+}
+
 struct PlaybillAddSheet: View {
     let result: PlaybillSearchResult
     @Binding var watchedAt: Date
@@ -3207,8 +3241,22 @@ struct PlaybillAddSheet: View {
         }
         .task(id: result.id) {
             if isSeries {
+                hydrateCachedSeriesInfo()
                 await loadSeriesInfo()
             }
+        }
+    }
+
+    private func hydrateCachedSeriesInfo() {
+        guard seriesDetails == nil, seasonSummaries.isEmpty,
+              let cached = PlaybillSeriesPreviewCache.entry(for: result.tmdbID)
+        else { return }
+        seriesDetails = cached.details ?? PlaybillStore.entry(for: result.id)
+        seasonSummaries = cached.seasons
+        seasonEpisodes = cached.episodes
+        if selectedSeasonNumber == nil {
+            selectedSeasonNumber = seasonSummaries.first(where: { $0.seasonNumber > 0 })?.seasonNumber
+                ?? seasonSummaries.first?.seasonNumber
         }
     }
 
@@ -3434,12 +3482,25 @@ struct PlaybillAddSheet: View {
 
     private func loadSeriesInfo() async {
         guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else { return }
+        if PlaybillSeriesPreviewCache.entry(for: result.tmdbID) != nil {
+            return
+        }
         if seriesDetails == nil {
             seriesDetails = PlaybillStore.entry(for: result.id)
         }
         isLoadingSeriesInfo = true
-        let loadedDetails = try? await TMDBClient.fetchTVShow(id: result.tmdbID)
-        let loadedSeasons = (try? await TMDBClient.fetchSeasonSummaries(showID: result.tmdbID)) ?? []
+        let loadedDetails: CatalogEntry?
+        let loadedSeasons: [TMDBSeasonSummary]
+        do {
+            async let detailsTask = TMDBClient.fetchTVShow(id: result.tmdbID)
+            async let seasonsTask = TMDBClient.fetchSeasonSummaries(showID: result.tmdbID)
+            let resolved = try await (detailsTask, seasonsTask)
+            loadedDetails = resolved.0
+            loadedSeasons = resolved.1
+        } catch {
+            loadedDetails = try? await TMDBClient.fetchTVShow(id: result.tmdbID)
+            loadedSeasons = (try? await TMDBClient.fetchSeasonSummaries(showID: result.tmdbID)) ?? []
+        }
         isLoadingSeriesInfo = false
         if let loadedDetails {
             seriesDetails = loadedDetails
@@ -3447,12 +3508,19 @@ struct PlaybillAddSheet: View {
         if !loadedSeasons.isEmpty {
             seasonSummaries = loadedSeasons
         }
-        if selectedSeasonNumber == nil {
+        if selectedSeasonNumber == nil || !seasonSummaries.contains(where: { $0.seasonNumber == selectedSeasonNumber }) {
             selectedSeasonNumber = seasonSummaries.first(where: { $0.seasonNumber > 0 })?.seasonNumber
                 ?? seasonSummaries.first?.seasonNumber
         }
         if let season = selectedSeasonNumber {
             await loadSeasonEpisodes(season)
+        } else {
+            PlaybillSeriesPreviewCache.store(
+                tmdbID: result.tmdbID,
+                details: seriesDetails,
+                seasons: seasonSummaries,
+                episodes: seasonEpisodes
+            )
         }
     }
 
@@ -3467,6 +3535,12 @@ struct PlaybillAddSheet: View {
         )) ?? []
         loadingSeasonNumbers.remove(seasonNumber)
         seasonEpisodes[seasonNumber] = loaded
+        PlaybillSeriesPreviewCache.store(
+            tmdbID: result.tmdbID,
+            details: seriesDetails,
+            seasons: seasonSummaries,
+            episodes: seasonEpisodes
+        )
     }
 
     private var existingStateBlock: some View {

@@ -76,6 +76,40 @@ public enum PlaybillShowProgress {
         recentUnwatchedEpisodeCounts(for: [showTargetID], relativeTo: now)[showTargetID] ?? 0
     }
 
+    /// Synchronous season/episode rows from the persisted snapshot — lets detail
+    /// screens paint immediately while a network refresh runs in the background.
+    public static func cachedSeasonRows(
+        for showTargetID: String
+    ) -> [(season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])] {
+        guard let show = PlaybillStore.entry(for: showTargetID), show.kind == .tvShow,
+              let snapshot = PlaybillStore.showMetadataSnapshot(for: showTargetID)
+        else { return [] }
+        let rows: [(season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])] = snapshot.seasons.map { season in
+            let episodes = season.episodes.map { episode in
+                TMDBEpisodeSummary(
+                    episodeNumber: episode.episodeNumber,
+                    name: episode.name,
+                    airDate: episode.airDate,
+                    runtimeMinutes: episode.runtimeMinutes,
+                    stillPath: episode.stillPath,
+                    voteAverage: episode.voteAverage,
+                    voteCount: episode.voteCount
+                )
+            }.sorted { $0.episodeNumber < $1.episodeNumber }
+            return (
+                season: TMDBSeasonSummary(
+                    seasonNumber: season.seasonNumber,
+                    episodeCount: max(season.episodeCount, episodes.count),
+                    name: season.name
+                ),
+                episodes: episodes
+            )
+        }
+        return rows
+            .filter { !$0.episodes.isEmpty || $0.season.episodeCount > 0 }
+            .sorted { $0.season.seasonNumber < $1.season.seasonNumber }
+    }
+
     public static func invalidateWatchedEpisodeCache() {
         watchedEpisodeIDsByShowCache = nil
     }

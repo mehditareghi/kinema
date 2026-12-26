@@ -1127,6 +1127,7 @@ struct PlaybillShowDetailView: View {
     @State private var watchedEpisodeIDs: Set<String> = []
     @State private var episodeWatchStats: [String: PlaybillEpisodeWatchStats] = [:]
     @State private var expandedSeasons: Set<Int> = []
+    @State private var didFinishInitialLoad = false
     /// Watch-date edits can change latest/repeat UI without changing the set of
     /// watched episode IDs. Keep an explicit revision so those rows still redraw.
     @State private var watchHistoryRevision = 0
@@ -1186,15 +1187,17 @@ struct PlaybillShowDetailView: View {
         #endif
         .task(id: show.id) {
             showAlertsEnabled = PlaybillRemoteAlerts.isShowAlertEnabled(show.id)
-            await PlaybillShowProgress.warmCache(for: show.id)
+            didFinishInitialLoad = false
+            hydrateCachedStateIfNeeded()
             await loadInitial()
+            didFinishInitialLoad = true
         }
         .onAppear {
             showAlertsEnabled = PlaybillRemoteAlerts.isShowAlertEnabled(show.id)
             playbillToken = EventBus.shared.subscribe { event in
                 if case .playbillUpdated = event {
-                    // loadInitial already captures the final state for this open.
-                    guard !isLoading else { return }
+                    // Initial load already captures the final state for this open.
+                    guard didFinishInitialLoad else { return }
                     refreshWatchedState()
                     Task { await refreshProgressState() }
                 }
@@ -1554,7 +1557,7 @@ struct PlaybillShowDetailView: View {
 
     @ViewBuilder
     private var seasonsBlock: some View {
-        if !isLoading, !seasonRows.isEmpty {
+        if !seasonRows.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 KinemaSectionTitle("Episodes", systemImage: "list.number")
                 Text("Tap a season to expand it, then tap an episode to mark watched or open history.")
@@ -1608,7 +1611,7 @@ struct PlaybillShowDetailView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                withAnimation(.easeInOut(duration: 0.2)) {
                     if isExpanded {
                         expandedSeasons.remove(seasonNumber)
                     } else {
@@ -1935,8 +1938,36 @@ struct PlaybillShowDetailView: View {
         }
     }
 
+    private func hydrateCachedStateIfNeeded() {
+        guard seasonRows.isEmpty else { return }
+        let cachedRows = PlaybillShowProgress.cachedSeasonRows(for: show.id)
+        guard !cachedRows.isEmpty else { return }
+        seasonRows = cachedRows
+        let watched = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
+        watchedEpisodeIDs = watched
+        episodeWatchStats = PlaybillStore.episodeWatchStats(for: displayShow)
+        let next = PlaybillShowProgress.peekNextEpisode(for: show.id, watched: watched)
+        let missed = PlaybillShowProgress.peekMissedAiredCount(for: show.id, watched: watched)
+        summary = PlaybillShowProgressSummary(
+            show: displayShow,
+            watchedEpisodeCount: watched.count,
+            nextEpisode: next,
+            nextEpisodeAirDate: next?.episodeAirDate,
+            missedAiredCount: missed
+        )
+        if expandedSeasons.isEmpty {
+            let preferred = next?.seasonNumber
+                ?? cachedRows.first(where: { $0.season.seasonNumber > 0 })?.season.seasonNumber
+                ?? cachedRows.first?.season.seasonNumber
+            if let preferred {
+                expandedSeasons = [preferred]
+            }
+        }
+        isLoading = false
+    }
+
     private func loadInitial() async {
-        isLoading = true
+        if summary == nil { isLoading = true }
         if show.voteAverage == nil, show.tmdbID > 0, PlaybillPreferencesStore.isConfigured,
            let fetched = try? await TMDBClient.fetchTVShow(id: show.tmdbID) {
             _ = PlaybillStore.upsertCatalog(fetched)

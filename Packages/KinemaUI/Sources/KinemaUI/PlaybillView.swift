@@ -154,9 +154,12 @@ public struct PlaybillView: View {
             refreshNewEpisodeCount()
             statusToken = EventBus.shared.subscribe { event in
                 switch event {
-                case .playbillUpdated:
+                case .playbillUpdated, .playbillSynced:
                     refreshOfflineStatus()
                     scheduleNewEpisodeBadgeRefresh()
+                    PlaybillProgrammeBuilder.invalidate()
+                    PlaybillScheduleBuilder.invalidate()
+                    PlaybillTimelineHistoryCache.isValid = false
                 case .openPlaybillAir:
                     withAnimation(.easeInOut(duration: 0.18)) { section = .air }
                 default:
@@ -532,28 +535,38 @@ public struct PlaybillView: View {
     }
 }
 
+@MainActor
+private enum PlaybillTimelineHistoryCache {
+    static var days: [PlaybillTimelineSection] = []
+    static var isValid = false
+}
+
 struct PlaybillTimelineTab: View {
     @Bindable var viewModel: PlayerViewModel
-    @State private var sections: [PlaybillProgrammeSection]
-    @State private var historyDays: [PlaybillTimelineSection]
-    @State private var isLoading: Bool
+    @State private var sections: [PlaybillProgrammeSection] = []
+    @State private var historyDays: [PlaybillTimelineSection] = []
+    @State private var isLoading = true
     @State private var manualRefreshError: String?
     @State private var connectivity = PlaybillConnectivity.shared
-    @State private var continuingDays: Int
+    @State private var continuingDays = PlaybillProgrammeBuilder.defaultContinuingDays
     @State private var playbillToken: UUID?
     @State private var feedSyncTask: Task<Void, Never>?
 
     @MainActor
     init(viewModel: PlayerViewModel) {
         self.viewModel = viewModel
-        let snapshot = PlaybillProgrammeBuilder.snapshot()
-        let history = PlaybillTimelineBuilder
-            .buildContinueAndHistory(limitHistory: 40)
-            .filter { $0.kind == .history }
-        _sections = State(initialValue: snapshot.sections)
+        let snapshot = PlaybillProgrammeBuilder.cachedSnapshot()
+        let history = PlaybillTimelineHistoryCache.isValid
+            ? PlaybillTimelineHistoryCache.days
+            : []
+        _sections = State(initialValue: snapshot?.sections ?? [])
         _historyDays = State(initialValue: history)
-        _isLoading = State(initialValue: snapshot.sections.isEmpty && history.isEmpty)
-        _continuingDays = State(initialValue: snapshot.continuingDays)
+        _continuingDays = State(
+            initialValue: snapshot?.continuingDays ?? PlaybillProgrammeBuilder.defaultContinuingDays
+        )
+        _isLoading = State(
+            initialValue: (snapshot?.sections.isEmpty ?? true) && history.isEmpty
+        )
     }
 
     private var isEmpty: Bool {
@@ -625,13 +638,7 @@ struct PlaybillTimelineTab: View {
     }
 
     private var loadingProgramme: some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text(KinemaCopy.playbillLoadingProgramme)
-                .font(KinemaType.metadata)
-                .foregroundStyle(KinemaTheme.secondaryText)
-        }
-        .frame(maxWidth: .infinity, minHeight: 180)
+        PlaybillTimelineSkeleton(padded: false)
     }
 
     private func refreshNotice(_ message: String) -> some View {
@@ -678,6 +685,10 @@ struct PlaybillTimelineTab: View {
     }
 
     private func loadProgramme(forceNetwork: Bool, userInitiated: Bool = false) async {
+        if sections.isEmpty && historyDays.isEmpty {
+            // Let the skeleton paint one frame before building the cached snapshot.
+            await Task.yield()
+        }
         if sections.isEmpty {
             // Paint synchronously from memory/disk cache (or local Playbill) so
             // switching to the tab never flashes or forces a network round-trip.
@@ -686,6 +697,9 @@ struct PlaybillTimelineTab: View {
             continuingDays = snapshot.continuingDays
             refreshHistory()
             if !snapshot.sections.isEmpty { isLoading = false }
+        }
+        if historyDays.isEmpty {
+            refreshHistory()
         }
 
         let shouldRefresh = forceNetwork || PlaybillProgrammeBuilder.needsRefresh(
@@ -747,8 +761,11 @@ struct PlaybillTimelineTab: View {
     }
 
     private func refreshHistory() {
-        historyDays = PlaybillTimelineBuilder.buildContinueAndHistory(limitHistory: 40)
+        let days = PlaybillTimelineBuilder.buildContinueAndHistory(limitHistory: 40)
             .filter { $0.kind == .history }
+        historyDays = days
+        PlaybillTimelineHistoryCache.days = days
+        PlaybillTimelineHistoryCache.isValid = true
     }
 
     private func reloadProgrammeDebounced() {
@@ -771,6 +788,7 @@ struct PlaybillListsSection: View {
     @State private var lastRankingSignature = ""
     @State private var isRankingLoading = false
     @State private var refreshID = UUID()
+    @State private var hasLoadedLists = false
     @State private var playbillToken: UUID?
     @State private var showCreateList = false
     @State private var newListName = ""
@@ -778,63 +796,80 @@ struct PlaybillListsSection: View {
     private var accent: Color { KinemaTheme.accent }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Choose with intention")
-                        .font(KinemaType.cardTitle)
-                        .foregroundStyle(KinemaTheme.paper)
-                    Text("Watch Later is your queue. Lists are smaller collections for a mood, person, or occasion.")
-                        .font(KinemaType.metadata)
-                        .foregroundStyle(KinemaTheme.secondaryText)
-                }
-                Spacer()
-                Button {
-                    newListName = ""
-                    showCreateList = true
-                } label: {
-                    Label(KinemaCopy.playbillCreateList, systemImage: "plus")
-                        .font(KinemaType.controlLabel)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(accent)
-            }
-
-            if !watchLaterEntries.isEmpty {
-                watchLaterQueue
-            }
-
-            if lists.isEmpty && watchLaterEntries.isEmpty {
-                emptyLists
-            } else if !lists.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    KinemaSectionTitle("Your lists", systemImage: "square.stack.3d.up")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 420), spacing: 12)], spacing: 12) {
-                    ForEach(lists) { list in
-                        NavigationLink(value: PlaybillRoute.list(list.id)) {
-                                PlaybillCollectionCard(list: list, accent: accent)
+        Group {
+            if !hasLoadedLists {
+                PlaybillListsSkeleton()
+            } else {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(alignment: .center, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Choose with intention")
+                                .font(KinemaType.cardTitle)
+                                .foregroundStyle(KinemaTheme.paper)
+                            Text("Watch Later is your queue. Lists are smaller collections for a mood, person, or occasion.")
+                                .font(KinemaType.metadata)
+                                .foregroundStyle(KinemaTheme.secondaryText)
                         }
-                        .buttonStyle(.plain)
+                        Spacer()
+                        Button {
+                            newListName = ""
+                            showCreateList = true
+                        } label: {
+                            Label(KinemaCopy.playbillCreateList, systemImage: "plus")
+                                .font(KinemaType.controlLabel)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
                     }
+
+                    if !watchLaterEntries.isEmpty {
+                        watchLaterQueue
+                    }
+
+                    if lists.isEmpty && watchLaterEntries.isEmpty {
+                        emptyLists
+                    } else if !lists.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            KinemaSectionTitle("Your lists", systemImage: "square.stack.3d.up")
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 420), spacing: 12)], spacing: 12) {
+                                ForEach(lists) { list in
+                                    NavigationLink(value: PlaybillRoute.list(list.id)) {
+                                        PlaybillCollectionCard(list: list, accent: accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         .id(refreshID)
         .onAppear {
-            reload()
-            Task { await loadTasteRanking() }
-            playbillToken = EventBus.shared.subscribe { event in
-                switch event {
-                case .playbillUpdated:
-                    reload()
-                    Task { await loadTasteRanking() }
-                case .discoverFeedbackChanged:
-                    reload()
-                    Task { await loadTasteRanking(force: true) }
-                default:
-                    break
+            if playbillToken == nil {
+                playbillToken = EventBus.shared.subscribe { event in
+                    switch event {
+                    case .playbillUpdated:
+                        reload()
+                        Task { await loadTasteRanking() }
+                    case .discoverFeedbackChanged:
+                        reload()
+                        Task { await loadTasteRanking(force: true) }
+                    default:
+                        break
+                    }
                 }
+            }
+            if !hasLoadedLists {
+                Task { @MainActor in
+                    await Task.yield()
+                    reload()
+                    hasLoadedLists = true
+                    await loadTasteRanking()
+                }
+            } else {
+                reload()
+                Task { await loadTasteRanking() }
             }
         }
         .onDisappear {
@@ -1398,35 +1433,52 @@ struct PlaybillMyPlaybillProfileSection: View {
     @State private var mediaKind: MyPlaybillMediaKind = .series
     @State private var sort: MyPlaybillSort = .recent
     @State private var pendingIdentifications: [PendingWatchResolution] = []
+    @State private var hasLoadedProfile = false
     @State private var playbillToken: UUID?
 
     private let columns = [GridItem(.adaptive(minimum: 320, maximum: 560), spacing: 12)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            if !pendingIdentifications.isEmpty {
-                pendingSection
-                Divider().overlay(KinemaTheme.hairline.opacity(0.42))
-            }
-            header
-            if visibleShelves.isEmpty {
-                emptyState
+        Group {
+            if !hasLoadedProfile {
+                PlaybillMyPlaybillSkeleton()
             } else {
-                ForEach(Array(visibleShelves.enumerated()), id: \.element.id) { index, shelf in
-                    shelfSection(shelf)
-                    if index < visibleShelves.count - 1 {
+                VStack(alignment: .leading, spacing: 20) {
+                    if !pendingIdentifications.isEmpty {
+                        pendingSection
                         Divider().overlay(KinemaTheme.hairline.opacity(0.42))
+                    }
+                    header
+                    if visibleShelves.isEmpty {
+                        emptyState
+                    } else {
+                        ForEach(Array(visibleShelves.enumerated()), id: \.element.id) { index, shelf in
+                            shelfSection(shelf)
+                            if index < visibleShelves.count - 1 {
+                                Divider().overlay(KinemaTheme.hairline.opacity(0.42))
+                            }
+                        }
                     }
                 }
             }
         }
         .onAppear {
-            reload()
-            playbillToken = EventBus.shared.subscribe { event in
-                switch event {
-                case .playbillUpdated, .watchProgressUpdated: reload()
-                default: break
+            if playbillToken == nil {
+                playbillToken = EventBus.shared.subscribe { event in
+                    switch event {
+                    case .playbillUpdated, .watchProgressUpdated: reload()
+                    default: break
+                    }
                 }
+            }
+            if !hasLoadedProfile {
+                Task { @MainActor in
+                    await Task.yield()
+                    reload()
+                    hasLoadedProfile = true
+                }
+            } else {
+                reload()
             }
         }
         .onDisappear {
@@ -2403,6 +2455,15 @@ struct PlaybillDiarySection: View {
     }
 }
 
+@MainActor
+private enum PlaybillDiscoverMemoryCache {
+    static let ttl: TimeInterval = 5 * 60
+    static var charts: [PlaybillDiscoverSection] = []
+    static var personalized: [PlaybillDiscoverSection] = []
+    static var dismissed: Set<String> = []
+    static var fetchedAt: Date?
+}
+
 struct PlaybillDiscoverTab: View {
     @Bindable var viewModel: PlayerViewModel
     @State private var query = ""
@@ -2474,7 +2535,7 @@ struct PlaybillDiscoverTab: View {
             #endif
         }
         .task { await loadDiscoverRails() }
-        .refreshable { await loadDiscoverRails() }
+        .refreshable { await loadDiscoverRails(force: true) }
         .onAppear {
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
@@ -2578,6 +2639,8 @@ struct PlaybillDiscoverTab: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
                 }
+        } else if isSearching {
+            PlaybillDiscoverRowsSkeleton(rows: 3)
         } else if !results.isEmpty {
             resultList(title: "Results", icon: "sparkles", items: results)
         }
@@ -2586,13 +2649,7 @@ struct PlaybillDiscoverTab: View {
     @ViewBuilder
     private var discoverRails: some View {
         if (isLoadingCharts || isLoadingPersonalized), chartSections.isEmpty, personalizedSections.isEmpty {
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("Loading Discover…")
-                    .font(KinemaType.metadata)
-                    .foregroundStyle(KinemaTheme.secondaryText)
-            }
-            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+            PlaybillDiscoverRailsSkeleton()
         }
 
         ForEach(filteredSections(personalizedSections)) { section in
@@ -2688,6 +2745,7 @@ struct PlaybillDiscoverTab: View {
         withAnimation(.easeInOut(duration: 0.18)) {
             _ = dismissedIDs.insert(result.id)
         }
+        PlaybillDiscoverMemoryCache.dismissed = dismissedIDs
         Task { @MainActor in
             do {
                 _ = try await TMDBClient.updateDiscoverFeedback(
@@ -2702,6 +2760,7 @@ struct PlaybillDiscoverTab: View {
                 await loadPersonalized()
             } catch {
                 dismissedIDs.remove(result.id)
+                PlaybillDiscoverMemoryCache.dismissed = dismissedIDs
                 errorMessage = error.localizedDescription
             }
         }
@@ -2722,6 +2781,7 @@ struct PlaybillDiscoverTab: View {
             let items = try await TMDBClient.discoverFeedback()
             guard !Task.isCancelled else { return }
             dismissedIDs = Set(items.filter(\.notInterested).map(\.targetID))
+            PlaybillDiscoverMemoryCache.dismissed = dismissedIDs
         } catch {
             // Discover rails still render if feedback can't be fetched.
         }
@@ -2842,8 +2902,23 @@ struct PlaybillDiscoverTab: View {
         }
     }
 
-    private func loadDiscoverRails() async {
+    private func hydrateDiscoverCacheIfNeeded() {
+        guard chartSections.isEmpty, personalizedSections.isEmpty else { return }
+        chartSections = PlaybillDiscoverMemoryCache.charts
+        personalizedSections = PlaybillDiscoverMemoryCache.personalized
+        dismissedIDs = PlaybillDiscoverMemoryCache.dismissed
+    }
+
+    private func loadDiscoverRails(force: Bool = false) async {
+        hydrateDiscoverCacheIfNeeded()
         guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else { return }
+        if !force,
+           let fetchedAt = PlaybillDiscoverMemoryCache.fetchedAt,
+           Date().timeIntervalSince(fetchedAt) < PlaybillDiscoverMemoryCache.ttl,
+           !chartSections.isEmpty,
+           !personalizedSections.isEmpty {
+            return
+        }
         if chartSections.isEmpty { isLoadingCharts = true }
         if personalizedSections.isEmpty { isLoadingPersonalized = true }
         defer {
@@ -2854,6 +2929,7 @@ struct PlaybillDiscoverTab: View {
         async let personalizedTask: Void = loadPersonalized()
         async let feedbackTask: Void = loadFeedback()
         _ = await (chartsTask, personalizedTask, feedbackTask)
+        PlaybillDiscoverMemoryCache.fetchedAt = Date()
     }
 
     private func loadCharts() async {
@@ -2861,6 +2937,7 @@ struct PlaybillDiscoverTab: View {
             let sections = try await TMDBClient.discoverHome(limit: 12)
             guard !Task.isCancelled else { return }
             chartSections = sections
+            PlaybillDiscoverMemoryCache.charts = sections
         } catch {
             if chartSections.isEmpty {
                 errorMessage = error.localizedDescription
@@ -2877,6 +2954,7 @@ struct PlaybillDiscoverTab: View {
             let sections = try await TMDBClient.personalizedDiscover(limit: 12)
             guard !Task.isCancelled else { return }
             personalizedSections = sections.filter { !$0.items.isEmpty }
+            PlaybillDiscoverMemoryCache.personalized = personalizedSections
         } catch {
             // Charts remain available if personalization fails.
         }

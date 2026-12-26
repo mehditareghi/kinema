@@ -11,8 +11,8 @@ struct PlaybillReelView: View {
     @State private var period = PlaybillReelPeriod.empty()
     @State private var showDataTools = false
     @State private var playbillToken: UUID?
-    @State private var isLoadingOverview = false
-    @State private var isLoadingPeriod = false
+    @State private var isLoadingOverview = true
+    @State private var isLoadingPeriod = true
     @State private var overviewSource: KinemaReelClient.Source?
     @State private var periodSource: KinemaReelClient.Source?
     @State private var loadError: String?
@@ -36,10 +36,7 @@ struct PlaybillReelView: View {
                 }
 
                 if !hasLibrary && isLoadingOverview {
-                    ProgressView("Loading reel…")
-                        .font(KinemaType.metadata)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 24)
+                    PlaybillReelSkeleton(padded: false)
                 } else if !hasLibrary {
                     emptyState
                 } else {

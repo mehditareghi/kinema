@@ -22,11 +22,18 @@ public enum PlaybillProgrammeBuilder {
     private static var memoryPayloadAccount: String?
     private static var cacheDirty = false
     private static var lastNetworkAttemptAt: Date?
+    private static var localSnapshotCache: [Int: PlaybillProgrammePayload] = [:]
 
     /// Synchronous, network-free payload for the first frame. Merges the local
     /// Playbill so recent local changes never flash away behind stale server rows.
     public static func snapshot(continuingDays: Int = defaultContinuingDays) -> PlaybillProgrammePayload {
-        let local = buildLocal(continuingDays: continuingDays)
+        let local: PlaybillProgrammePayload
+        if let cachedLocal = localSnapshotCache[continuingDays] {
+            local = cachedLocal
+        } else {
+            local = buildLocal(continuingDays: continuingDays)
+            localSnapshotCache[continuingDays] = local
+        }
         if KinemaAuthStore.isSignedIn, let server = cachedServerPayload(continuingDays: continuingDays) {
             return merge(server: server, local: local)
         }
@@ -53,12 +60,25 @@ public enum PlaybillProgrammeBuilder {
         return ids
     }
 
+    /// Cached payload if one is already available, without building local state.
+    public static func cachedSnapshot(
+        continuingDays: Int = defaultContinuingDays
+    ) -> PlaybillProgrammePayload? {
+        guard let local = localSnapshotCache[continuingDays] else { return nil }
+        if KinemaAuthStore.isSignedIn,
+           let server = cachedServerPayload(continuingDays: continuingDays) {
+            return merge(server: server, local: local)
+        }
+        return local
+    }
+
     /// Mark the server programme cache dirty. Called on local Playbill changes,
     /// completed syncs, and account changes. The last payload stays visible
     /// while the next refresh runs (stale-while-revalidate).
     public static func invalidate() {
         cacheDirty = true
         lastNetworkAttemptAt = nil
+        localSnapshotCache.removeAll()
     }
 
     public static func needsRefresh(

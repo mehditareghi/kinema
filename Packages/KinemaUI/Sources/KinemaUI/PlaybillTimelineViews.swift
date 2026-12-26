@@ -716,6 +716,7 @@ struct PlaybillTimelineSimpleRow: View {
 struct PlaybillOnTheAirTab: View {
     @State private var days: [PlaybillScheduleDay]
     @State private var isWarming = false
+    @State private var isLoadingInitial: Bool
     @State private var manualRefreshError: String?
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var playbillToken: UUID?
@@ -723,9 +724,9 @@ struct PlaybillOnTheAirTab: View {
 
     @MainActor
     init() {
-        _days = State(
-            initialValue: PlaybillScheduleBuilder.snapshot(horizonDays: 30, lookbackDays: 0)
-        )
+        let cached = PlaybillScheduleBuilder.cachedSnapshot(horizonDays: 30, lookbackDays: 0)
+        _days = State(initialValue: cached ?? [])
+        _isLoadingInitial = State(initialValue: cached == nil)
     }
 
     private var calendar: Calendar { .current }
@@ -748,14 +749,8 @@ struct PlaybillOnTheAirTab: View {
                     airNotice(manualRefreshError)
                 }
 
-                if isWarming && upcomingDays.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text("Refreshing air dates…")
-                            .font(KinemaType.metadata)
-                            .foregroundStyle(KinemaTheme.secondaryText)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 160, alignment: .leading)
+                if (isLoadingInitial || isWarming) && upcomingDays.isEmpty {
+                    PlaybillOnTheAirSkeleton(padded: false)
                 } else if upcomingDays.isEmpty {
                     if !connectivity.isOnline {
                         emptyCard("Offline · Air dates will refresh when you’re back online.")
@@ -851,10 +846,14 @@ struct PlaybillOnTheAirTab: View {
     }
 
     private func refresh(forceNetwork: Bool, userInitiated: Bool = false) async {
-        if days.isEmpty {
-            // Synchronous cache/local paint on first frame — no spinner on tab switch.
+        if isLoadingInitial {
+            // Let the skeleton paint one frame before building the cached schedule.
+            await Task.yield()
+        }
+        if days.isEmpty && isLoadingInitial {
             days = PlaybillScheduleBuilder.snapshot(horizonDays: 30, lookbackDays: 0)
         }
+        isLoadingInitial = false
         let shouldRefresh = forceNetwork || PlaybillScheduleBuilder.needsRefresh(
             horizonDays: 30,
             lookbackDays: 0

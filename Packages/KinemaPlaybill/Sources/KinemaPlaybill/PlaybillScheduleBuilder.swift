@@ -133,6 +133,8 @@ public enum PlaybillScheduleBuilder {
     private static var invalidationGeneration = 0
     private static var loadedGeneration: [String: Int] = [:]
     private static var lastAttemptAt: [String: Date] = [:]
+    private static var localSnapshotCache: [String: [PlaybillScheduleDay]] = [:]
+    private static var localSnapshotDay = Date.distantPast
 
     /// Synchronous, network-free days for the first frame.
     public static func snapshot(
@@ -143,12 +145,36 @@ public enum PlaybillScheduleBuilder {
            let cached = cachedServerDays(horizonDays: horizonDays, lookbackDays: lookbackDays) {
             return cached
         }
-        return build(horizonDays: horizonDays, lookbackDays: lookbackDays)
+        let key = cacheKey(horizonDays, lookbackDays)
+        let today = Calendar.current.startOfDay(for: Date())
+        if !Calendar.current.isDate(localSnapshotDay, inSameDayAs: today) {
+            localSnapshotCache.removeAll()
+            localSnapshotDay = today
+        }
+        if let cachedLocal = localSnapshotCache[key] {
+            return cachedLocal
+        }
+        let built = build(horizonDays: horizonDays, lookbackDays: lookbackDays)
+        localSnapshotCache[key] = built
+        return built
+    }
+
+    /// Cached days if one is already available, without rebuilding local state.
+    public static func cachedSnapshot(
+        horizonDays: Int = defaultHorizonDays,
+        lookbackDays: Int = defaultLookbackDays
+    ) -> [PlaybillScheduleDay]? {
+        if KinemaAuthStore.isSignedIn,
+           let cached = cachedServerDays(horizonDays: horizonDays, lookbackDays: lookbackDays) {
+            return cached
+        }
+        return localSnapshotCache[cacheKey(horizonDays, lookbackDays)]
     }
 
     public static func invalidate() {
         invalidationGeneration += 1
         lastAttemptAt.removeAll()
+        localSnapshotCache.removeAll()
     }
 
     public static func needsRefresh(

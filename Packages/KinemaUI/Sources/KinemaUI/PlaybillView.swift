@@ -2511,8 +2511,6 @@ struct PlaybillDiscoverTab: View {
     @State private var isLoadingCharts = false
     @State private var isLoadingPersonalized = false
     @State private var errorMessage: String?
-    @State private var selectedResult: PlaybillSearchResult?
-    @State private var watchedAt = Date()
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var searchTask: Task<Void, Never>?
     @State private var personalizedReloadTask: Task<Void, Never>?
@@ -2553,23 +2551,6 @@ struct PlaybillDiscoverTab: View {
         .scrollDismissesKeyboard(.interactively)
         .kinemaKeyboardDone(focused: $focused)
         #endif
-        .sheet(item: $selectedResult, onDismiss: {
-            invalidateLibraryState()
-        }) { result in
-            NavigationStack {
-                PlaybillAddSheet(result: result, watchedAt: $watchedAt, viewModel: viewModel)
-                    .navigationDestination(for: PlaybillRoute.self) { route in
-                        searchSheetDestination(for: route)
-                    }
-            }
-            #if os(iOS)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            #endif
-            #if os(macOS)
-            .frame(minWidth: 400)
-            #endif
-        }
         .task { await loadDiscoverRails() }
         .refreshable { await loadDiscoverRails(force: true) }
         .onAppear {
@@ -2736,22 +2717,10 @@ struct PlaybillDiscoverTab: View {
     private func discoverPosterCard(_ result: PlaybillSearchResult) -> some View {
         let state = PlaybillStore.titleState(for: result)
         return ZStack(alignment: .topLeading) {
-            Group {
-                if state.isExisting {
-                    NavigationLink(value: route(for: result)) {
-                        discoverPosterLabel(result, state: state)
-                    }
-                    .buttonStyle(PlaybillCardPressStyle())
-                } else {
-                    Button {
-                        selectedResult = result
-                        watchedAt = Date()
-                    } label: {
-                        discoverPosterLabel(result, state: state)
-                    }
-                    .buttonStyle(PlaybillCardPressStyle())
-                }
+            NavigationLink(value: route(for: result)) {
+                discoverPosterLabel(result, state: state)
             }
+            .buttonStyle(PlaybillCardPressStyle())
 
             Button {
                 dismissResult(result)
@@ -2880,22 +2849,10 @@ struct PlaybillDiscoverTab: View {
             VStack(spacing: 8) {
                 ForEach(items) { result in
                     let state = PlaybillStore.titleState(for: result)
-                    Group {
-                        if state.isExisting {
-                            NavigationLink(value: route(for: result)) {
-                                PlaybillSearchRow(result: result, state: state)
-                            }
-                            .buttonStyle(PlaybillCardPressStyle())
-                        } else {
-                            Button {
-                                selectedResult = result
-                                watchedAt = Date()
-                            } label: {
-                                PlaybillSearchRow(result: result, state: state)
-                            }
-                            .buttonStyle(PlaybillCardPressStyle())
-                        }
+                    NavigationLink(value: route(for: result)) {
+                        PlaybillSearchRow(result: result, state: state)
                     }
+                    .buttonStyle(PlaybillCardPressStyle())
                     .id("\(result.id):\(libraryRevision)")
                 }
             }
@@ -3146,7 +3103,7 @@ struct PlaybillSearchRow: View {
     }
 }
 
-private struct PlaybillSeriesPreviewEntry {
+struct PlaybillSeriesPreviewEntry {
     var details: CatalogEntry?
     var seasons: [TMDBSeasonSummary]
     var episodes: [Int: [TMDBEpisodeSummary]]
@@ -3154,7 +3111,7 @@ private struct PlaybillSeriesPreviewEntry {
 }
 
 @MainActor
-private enum PlaybillSeriesPreviewCache {
+enum PlaybillSeriesPreviewCache {
     static let ttl: TimeInterval = 30 * 60
     private static var entries: [Int: PlaybillSeriesPreviewEntry] = [:]
 
@@ -3180,14 +3137,14 @@ private enum PlaybillSeriesPreviewCache {
     }
 }
 
-private struct PlaybillMoviePreviewEntry {
+struct PlaybillMoviePreviewEntry {
     var details: CatalogEntry?
     var similar: [PlaybillSearchResult]
     var fetchedAt: Date
 }
 
 @MainActor
-private enum PlaybillMoviePreviewCache {
+enum PlaybillMoviePreviewCache {
     static let ttl: TimeInterval = 30 * 60
     private static var entries: [Int: PlaybillMoviePreviewEntry] = [:]
 

@@ -10,6 +10,12 @@ public struct TMDBSeasonSummary: Sendable {
     public let seasonNumber: Int
     public let episodeCount: Int
     public let name: String?
+
+    public init(seasonNumber: Int, episodeCount: Int, name: String?) {
+        self.seasonNumber = seasonNumber
+        self.episodeCount = episodeCount
+        self.name = name
+    }
 }
 
 public struct TMDBEpisodeSummary: Sendable {

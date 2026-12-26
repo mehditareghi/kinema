@@ -477,8 +477,6 @@ struct PlaybillMoreLikeThisSheet: View {
     @State private var results: [PlaybillSearchResult] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @State private var selectedResult: PlaybillSearchResult?
-    @State private var watchedAt = Date()
 
     var body: some View {
         NavigationStack {
@@ -531,41 +529,16 @@ struct PlaybillMoreLikeThisSheet: View {
                 destination(for: route)
             }
             .task { await load() }
-            .sheet(item: $selectedResult) { result in
-                NavigationStack {
-                    PlaybillAddSheet(result: result, watchedAt: $watchedAt, viewModel: viewModel)
-                        .navigationDestination(for: PlaybillRoute.self) { route in
-                            destination(for: route)
-                        }
-                }
-                #if os(iOS)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                #endif
-                #if os(macOS)
-                .frame(minWidth: 400)
-                #endif
-            }
         }
     }
 
     @ViewBuilder
     private func resultRow(_ result: PlaybillSearchResult) -> some View {
         let state = PlaybillStore.titleState(for: result)
-        if state.isExisting {
-            NavigationLink(value: route(for: result)) {
-                PlaybillSearchRow(result: result, state: state)
-            }
-            .buttonStyle(.plain)
-        } else {
-            Button {
-                selectedResult = result
-                watchedAt = Date()
-            } label: {
-                PlaybillSearchRow(result: result, state: state)
-            }
-            .buttonStyle(.plain)
+        NavigationLink(value: route(for: result)) {
+            PlaybillSearchRow(result: result, state: state)
         }
+        .buttonStyle(.plain)
     }
 
     private func route(for result: PlaybillSearchResult) -> PlaybillRoute {
@@ -633,9 +606,21 @@ struct PlaybillTitleDetailView: View {
     @State private var confirmsTitleRecordsRemoval = false
     @State private var isAddingWatchDate = false
     @State private var newWatchedAt = Date()
+    @State private var addWatchedAt = Date()
     @State private var refreshedEntry: CatalogEntry?
+    @State private var similarMovies: [PlaybillSearchResult] = []
+    @State private var storeRevision = 0
+    @State private var connectivity = PlaybillConnectivity.shared
 
     private var entry: CatalogEntry { refreshedEntry ?? item.entry }
+    private var titleState: PlaybillTitleState {
+        _ = storeRevision
+        return PlaybillStore.titleState(
+            targetID: entry.id,
+            tmdbID: entry.tmdbID,
+            kind: entry.kind
+        )
+    }
 
     private var hasLocalMedia: Bool { !localMedia.isEmpty }
     private var hasPartialProgress: Bool { titleProgress?.hasPartialResume == true }
@@ -668,13 +653,7 @@ struct PlaybillTitleDetailView: View {
                     titleHeader
 
                     if entry.kind == .movie {
-                        PlaybillTitleFeedbackBlock(
-                            targetID: entry.id,
-                            tmdbID: entry.tmdbID,
-                            kind: .movie,
-                            title: entry.title,
-                            viewModel: viewModel
-                        )
+                        moviePrimaryActions
                     }
 
                     if hasPartialProgress, let titleProgress {
@@ -744,6 +723,20 @@ struct PlaybillTitleDetailView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(PlaybillCardPressStyle())
+                    }
+
+                    if entry.kind == .movie, !similarMovies.isEmpty {
+                        similarMoviesSection
+                    }
+
+                    if entry.kind == .movie {
+                        PlaybillTitleFeedbackBlock(
+                            targetID: entry.id,
+                            tmdbID: entry.tmdbID,
+                            kind: .movie,
+                            title: entry.title,
+                            viewModel: viewModel
+                        )
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -1012,11 +1005,25 @@ struct PlaybillTitleDetailView: View {
                         brassChip(String(format: "★ %.1f", rating))
                     }
                 }
+                let detailBits: [String] = {
+                    var bits: [String] = []
+                    if let year = entry.year { bits.append(String(year)) }
+                    if !entry.genres.isEmpty {
+                        bits.append(entry.genres.prefix(3).joined(separator: " · "))
+                    }
+                    return bits
+                }()
+                if !detailBits.isEmpty {
+                    Text(detailBits.joined(separator: " · "))
+                        .font(KinemaType.micro)
+                        .foregroundStyle(KinemaTheme.brass.opacity(0.85))
+                        .lineLimit(2)
+                }
                 if let overview = entry.overview, !overview.isEmpty {
                     Text(overview)
                         .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
-                        .lineLimit(3)
+                        .lineLimit(5)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1032,23 +1039,209 @@ struct PlaybillTitleDetailView: View {
             .background(KinemaTheme.brass.opacity(0.12), in: Capsule())
     }
 
+    @ViewBuilder
+    private var moviePrimaryActions: some View {
+        switch titleState {
+        case .new, .watchLater:
+            VStack(alignment: .leading, spacing: 12) {
+                KinemaSectionTitle(
+                    titleState == .watchLater ? "In your Watchlist" : "Add to Playbill",
+                    systemImage: titleState == .watchLater ? "bookmark.fill" : "plus.circle"
+                )
+                HStack(spacing: 10) {
+                    Text("Watch date")
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                    Spacer(minLength: 0)
+                    DatePicker(
+                        KinemaCopy.playbillWatchedDate,
+                        selection: $addWatchedAt,
+                        in: earliestWatchDate...Date(),
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .labelsHidden()
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        markMovieWatched()
+                    } label: {
+                        Label("Mark watched", systemImage: "checkmark")
+                            .font(KinemaType.controlLabel)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(KinemaTheme.accent)
+
+                    if titleState == .new {
+                        Button {
+                            addMovieToWatchlist()
+                        } label: {
+                            Label("Watchlist", systemImage: "bookmark")
+                                .font(KinemaType.controlLabel)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+            .padding(12)
+            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private var similarMoviesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            KinemaSectionTitle("More like this", systemImage: "sparkles")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(similarMovies) { item in
+                        NavigationLink(value: route(for: item)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                PlaybillPosterThumb(
+                                    path: item.posterPath,
+                                    kind: item.kind,
+                                    aspectOverride: PlaybillPosterLayout.posterAspect
+                                )
+                                .frame(width: 96, height: 144)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Text(item.title)
+                                    .font(KinemaType.metadataStrong)
+                                    .foregroundStyle(KinemaTheme.paper)
+                                    .lineLimit(2)
+                                    .frame(width: 96, alignment: .leading)
+                                if item.year != nil || (item.voteAverage ?? 0) > 0 {
+                                    HStack(spacing: 4) {
+                                        if let year = item.year {
+                                            Text(String(year))
+                                                .foregroundStyle(KinemaTheme.secondaryText)
+                                        }
+                                        if let rating = item.voteAverage, rating > 0 {
+                                            Text(String(format: "★ %.1f", rating))
+                                                .foregroundStyle(KinemaTheme.brass)
+                                        }
+                                    }
+                                    .font(KinemaType.micro)
+                                }
+                            }
+                            .frame(width: 96, alignment: .topLeading)
+                        }
+                        .buttonStyle(PlaybillCardPressStyle())
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func route(for result: PlaybillSearchResult) -> PlaybillRoute {
+        let resolved = PlaybillStore.entry(for: result.id) ?? CatalogEntry(
+            id: result.id,
+            kind: result.kind,
+            tmdbID: result.tmdbID,
+            title: result.title,
+            subtitle: result.subtitle,
+            year: result.year,
+            overview: result.overview,
+            posterPath: result.posterPath,
+            voteAverage: result.voteAverage,
+            voteCount: result.voteCount
+        )
+        return resolved.kind == .tvShow ? .show(resolved) : .title(resolved, nil)
+    }
+
+    private func markMovieWatched() {
+        let local = PlaybillStore.upsertCatalog(entry)
+        _ = PlaybillStore.logWatch(
+            targetID: local.id,
+            watchedAt: addWatchedAt,
+            source: .manual
+        )
+        viewModel.showOSD(KinemaCopy.playbillLogged)
+        storeRevision &+= 1
+        reloadDetail()
+        enrichCatalogAfterAction(local)
+    }
+
+    private func addMovieToWatchlist() {
+        let local = PlaybillStore.upsertCatalog(entry)
+        _ = PlaybillStore.addToWatchlist(targetID: local.id)
+        viewModel.showOSD(KinemaCopy.playbillAddedToWatchlist)
+        storeRevision &+= 1
+        reloadDetail()
+        enrichCatalogAfterAction(local)
+    }
+
+    private func enrichCatalogAfterAction(_ local: CatalogEntry) {
+        guard connectivity.isOnline, local.kind == .movie, local.tmdbID > 0 else { return }
+        Task(priority: .utility) {
+            guard let enriched = try? await TMDBClient.fetchMovie(id: local.tmdbID) else { return }
+            _ = PlaybillStore.upsertCatalog(enriched)
+        }
+    }
+
     private func refreshEntryIfNeeded() async {
-        guard (refreshedEntry ?? item.entry).voteAverage == nil,
-              item.entry.tmdbID > 0,
-              PlaybillPreferencesStore.isConfigured else { return }
         let current = entry
+        guard current.tmdbID > 0, PlaybillPreferencesStore.isConfigured else { return }
         switch current.kind {
         case .movie:
-            if let fetched = try? await TMDBClient.fetchMovie(id: current.tmdbID) {
-                _ = PlaybillStore.upsertCatalog(fetched)
-                refreshedEntry = PlaybillStore.entry(for: current.id) ?? fetched
+            if let cached = PlaybillMoviePreviewCache.entry(for: current.tmdbID),
+               let details = cached.details {
+                refreshedEntry = details
+                similarMovies = cached.similar
+                return
             }
+            guard connectivity.isOnline else { return }
+            let loadedDetails: CatalogEntry?
+            let loadedSimilar: [PlaybillSearchResult]
+            do {
+                async let detailsTask = TMDBClient.fetchMovie(id: current.tmdbID)
+                async let similarTask = TMDBClient.recommendations(
+                    kind: .movie,
+                    tmdbID: current.tmdbID,
+                    limit: 10
+                )
+                let resolved = try await (detailsTask, similarTask)
+                loadedDetails = resolved.0
+                loadedSimilar = resolved.1
+            } catch {
+                loadedDetails = try? await TMDBClient.fetchMovie(id: current.tmdbID)
+                loadedSimilar = (try? await TMDBClient.recommendations(
+                    kind: .movie,
+                    tmdbID: current.tmdbID,
+                    limit: 10
+                )) ?? []
+            }
+            if let loadedDetails {
+                if PlaybillStore.entry(for: current.id) != nil {
+                    _ = PlaybillStore.upsertCatalog(loadedDetails)
+                    refreshedEntry = PlaybillStore.entry(for: current.id) ?? loadedDetails
+                } else {
+                    refreshedEntry = loadedDetails
+                }
+            }
+            similarMovies = loadedSimilar.filter { $0.kind == .movie }
+            PlaybillMoviePreviewCache.store(
+                tmdbID: current.tmdbID,
+                details: refreshedEntry ?? loadedDetails,
+                similar: similarMovies
+            )
         case .tvShow:
+            guard (refreshedEntry ?? item.entry).voteAverage == nil else { return }
             if let fetched = try? await TMDBClient.fetchTVShow(id: current.tmdbID) {
-                _ = PlaybillStore.upsertCatalog(fetched)
-                refreshedEntry = PlaybillStore.entry(for: current.id) ?? fetched
+                if PlaybillStore.entry(for: current.id) != nil {
+                    _ = PlaybillStore.upsertCatalog(fetched)
+                    refreshedEntry = PlaybillStore.entry(for: current.id) ?? fetched
+                } else {
+                    refreshedEntry = fetched
+                }
             }
         case .episode:
+            guard (refreshedEntry ?? item.entry).voteAverage == nil else { return }
             guard let season = current.seasonNumber,
                   let episode = current.episodeNumber,
                   let fetched = try? await TMDBClient.fetchEpisode(
@@ -1062,6 +1255,7 @@ struct PlaybillTitleDetailView: View {
     }
 
     private func reloadDetail() {
+        storeRevision &+= 1
         history = PlaybillStore.activities(for: entry.id)
         titleProgress = PlaybillStore.playbackProgress(for: entry.id)
         localMedia = PlaybillLibraryResolver.localMedia(for: entry.id)
@@ -1127,7 +1321,10 @@ struct PlaybillShowDetailView: View {
     @State private var watchedEpisodeIDs: Set<String> = []
     @State private var episodeWatchStats: [String: PlaybillEpisodeWatchStats] = [:]
     @State private var selectedSeasonNumber: Int?
+    @State private var loadingSeasonEpisodes: Set<Int> = []
+    @State private var attemptedSeasonLoads: Set<Int> = []
     @State private var didFinishInitialLoad = false
+    @State private var storeRevision = 0
     /// Watch-date edits can change latest/repeat UI without changing the set of
     /// watched episode IDs. Keep an explicit revision so those rows still redraw.
     @State private var watchHistoryRevision = 0
@@ -1142,7 +1339,10 @@ struct PlaybillShowDetailView: View {
     @State private var showAlertsEnabled = true
 
     private var displayShow: CatalogEntry { refreshedShow ?? show }
-    private var isTracked: Bool { PlaybillStore.isTracked(targetID: show.id) }
+    private var isTracked: Bool {
+        _ = storeRevision
+        return PlaybillStore.isTracked(targetID: show.id)
+    }
     private var hasWatchedRecords: Bool { !watchedEpisodeIDs.isEmpty }
 
     var body: some View {
@@ -1151,6 +1351,9 @@ struct PlaybillShowDetailView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
                     header
+                    if !isTracked {
+                        untrackedTrackCallout
+                    }
                     PlaybillTitleFeedbackBlock(
                         targetID: displayShow.id,
                         tmdbID: displayShow.tmdbID,
@@ -1189,8 +1392,14 @@ struct PlaybillShowDetailView: View {
             showAlertsEnabled = PlaybillRemoteAlerts.isShowAlertEnabled(show.id)
             didFinishInitialLoad = false
             hydrateCachedStateIfNeeded()
+            hydrateCachedPreviewIfNeeded()
             await loadInitial()
             didFinishInitialLoad = true
+        }
+        .task(id: selectedSeasonNumber) {
+            if let selectedSeasonNumber {
+                await loadSeasonEpisodesIfNeeded(selectedSeasonNumber)
+            }
         }
         .onAppear {
             showAlertsEnabled = PlaybillRemoteAlerts.isShowAlertEnabled(show.id)
@@ -1515,7 +1724,7 @@ struct PlaybillShowDetailView: View {
                         }
                 }
             }
-        } else {
+        } else if isTracked {
             VStack(alignment: .leading, spacing: 12) {
                 KinemaSectionTitle("Episode data", systemImage: "wifi.slash")
                 Text(connectivity.isOnline
@@ -1747,10 +1956,29 @@ struct PlaybillShowDetailView: View {
             }
 
             if row.episodes.isEmpty {
-                Text("No episodes listed for this season.")
+                if loadingSeasonEpisodes.contains(seasonNumber)
+                    || (row.season.episodeCount > 0 && !attemptedSeasonLoads.contains(seasonNumber)) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading episodes…")
+                            .font(KinemaType.metadata)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    .padding(.vertical, 10)
+                } else if row.season.episodeCount > 0 && !connectivity.isOnline {
+                    Label(
+                        "Connect once to load episodes for this season.",
+                        systemImage: "wifi.slash"
+                    )
                     .font(KinemaType.metadata)
                     .foregroundStyle(KinemaTheme.secondaryText)
                     .padding(.vertical, 8)
+                } else {
+                    Text("No episodes listed for this season.")
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .padding(.vertical, 8)
+                }
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(row.episodes, id: \.episodeNumber) { episode in
@@ -1956,95 +2184,122 @@ struct PlaybillShowDetailView: View {
 
     @ViewBuilder
     private var actionsBlock: some View {
-        VStack(spacing: 8) {
-            if let next = summary?.nextEpisode,
-               PlaybillLibraryResolver.hasLinkedMedia(for: next.id) {
-                Button {
-                    playShowEntry(next, viewModel: viewModel)
-                    dismiss()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(KinemaTheme.accent)
-                            .frame(width: 36, height: 36)
-                            .background(KinemaTheme.accent.opacity(0.14), in: Circle())
-                        Text(KinemaCopy.playbillPlayInKinema)
-                            .font(KinemaType.labelStrong)
-                            .foregroundStyle(KinemaTheme.paper)
-                        Spacer(minLength: 0)
+        if isTracked || hasWatchedRecords {
+            VStack(spacing: 8) {
+                if let next = summary?.nextEpisode,
+                   PlaybillLibraryResolver.hasLinkedMedia(for: next.id) {
+                    Button {
+                        playShowEntry(next, viewModel: viewModel)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(KinemaTheme.accent)
+                                .frame(width: 36, height: 36)
+                                .background(KinemaTheme.accent.opacity(0.14), in: Circle())
+                            Text(KinemaCopy.playbillPlayInKinema)
+                                .font(KinemaType.labelStrong)
+                                .foregroundStyle(KinemaTheme.paper)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
-                    }
-                    .contentShape(Rectangle())
+                    .buttonStyle(PlaybillCardPressStyle())
                 }
-                .buttonStyle(PlaybillCardPressStyle())
-            }
 
-            if isTracked, !hasWatchedRecords {
-                Button(role: .destructive) {
-                    confirmsStopTracking = true
-                } label: {
-                    Text(KinemaCopy.playbillUntrackSeries)
-                        .font(KinemaType.microStrong)
-                        .foregroundStyle(KinemaTheme.accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
-                        }
-                }
-                .buttonStyle(PlaybillCardPressStyle())
-            } else if hasWatchedRecords {
-                Button(role: .destructive) {
-                    confirmsSeriesRecordsRemoval = true
-                } label: {
-                    Text("Remove watch records for this series")
-                        .font(KinemaType.microStrong)
-                        .foregroundStyle(KinemaTheme.accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
-                        }
-                }
-                .buttonStyle(PlaybillCardPressStyle())
-            } else {
-                Button {
-                    _ = PlaybillStore.trackShow(targetID: show.id)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(KinemaTheme.brass)
-                            .frame(width: 36, height: 36)
-                            .background(KinemaTheme.brass.opacity(0.14), in: Circle())
-                        Text(KinemaCopy.playbillTrackSeries)
-                            .font(KinemaType.labelStrong)
-                            .foregroundStyle(KinemaTheme.paper)
-                        Spacer(minLength: 0)
+                if isTracked, !hasWatchedRecords {
+                    Button(role: .destructive) {
+                        confirmsStopTracking = true
+                    } label: {
+                        Text(KinemaCopy.playbillUntrackSeries)
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                            }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                    .buttonStyle(PlaybillCardPressStyle())
+                } else if hasWatchedRecords {
+                    Button(role: .destructive) {
+                        confirmsSeriesRecordsRemoval = true
+                    } label: {
+                        Text("Remove watch records for this series")
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                            }
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(PlaybillCardPressStyle())
                 }
-                .buttonStyle(PlaybillCardPressStyle())
             }
         }
+    }
+
+    private var untrackedTrackCallout: some View {
+        Button(action: trackCurrentSeries) {
+            HStack(spacing: 12) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(KinemaTheme.brass)
+                    .frame(width: 36, height: 36)
+                    .background(KinemaTheme.brass.opacity(0.14), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(KinemaCopy.playbillTrackSeries)
+                        .font(KinemaType.labelStrong)
+                        .foregroundStyle(KinemaTheme.paper)
+                    Text("Track this series in your Playbill to follow episodes and progress.")
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.45))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlaybillCardPressStyle())
+    }
+
+    private func trackCurrentSeries() {
+        let local = PlaybillStore.upsertCatalog(displayShow)
+        _ = PlaybillStore.trackShow(targetID: local.id)
+        viewModel.showOSD(KinemaCopy.playbillTracked)
+        storeRevision &+= 1
+        didFinishInitialLoad = true
+        Task(priority: .utility) {
+            await PlaybillShowProgress.warmCache(for: local.id)
+            _ = await PlaybillShowProgress.reconcileTrackingState(
+                for: local.id,
+                allowNetwork: true
+            )
+        }
+        Task { await refreshProgressState() }
     }
 
     private func hydrateCachedStateIfNeeded() {
@@ -2073,8 +2328,33 @@ struct PlaybillShowDetailView: View {
         isLoading = false
     }
 
+    private func hydrateCachedPreviewIfNeeded() {
+        guard seasonRows.isEmpty,
+              let cached = PlaybillSeriesPreviewCache.entry(for: show.tmdbID)
+        else { return }
+        if let details = cached.details {
+            refreshedShow = details
+        }
+        guard !cached.seasons.isEmpty else { return }
+        seasonRows = cached.seasons.map { summary in
+            (
+                season: summary,
+                episodes: cached.episodes[summary.seasonNumber] ?? []
+            )
+        }
+        if selectedSeasonNumber == nil {
+            selectedSeasonNumber = cached.seasons.first(where: { $0.seasonNumber > 0 })?.seasonNumber
+                ?? cached.seasons.first?.seasonNumber
+        }
+        isLoading = false
+    }
+
     private func loadInitial() async {
-        if summary == nil { isLoading = true }
+        if summary == nil && seasonRows.isEmpty { isLoading = true }
+        if PlaybillStore.entry(for: show.id) == nil {
+            await loadPreviewSeries()
+            return
+        }
         if show.voteAverage == nil, show.tmdbID > 0, PlaybillPreferencesStore.isConfigured,
            let fetched = try? await TMDBClient.fetchTVShow(id: show.tmdbID) {
             _ = PlaybillStore.upsertCatalog(fetched)
@@ -2084,21 +2364,117 @@ struct PlaybillShowDetailView: View {
         let fetchedSummary = await PlaybillShowProgress.progressSummary(for: show.id, allowNetwork: true)
         let fetchedSeasons = await PlaybillShowProgress.seasonRows(for: show.id)
         summary = fetchedSummary
-        seasonRows = fetchedSeasons
+        if !fetchedSeasons.isEmpty {
+            seasonRows = fetchedSeasons
+        }
         watchedEpisodeIDs = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
         episodeWatchStats = PlaybillStore.episodeWatchStats(for: displayShow)
         if selectedSeasonNumber == nil
-            || !fetchedSeasons.contains(where: { $0.season.seasonNumber == selectedSeasonNumber }) {
+            || !seasonRows.contains(where: { $0.season.seasonNumber == selectedSeasonNumber }) {
             let preferred = fetchedSummary?.nextEpisode?.seasonNumber
-                ?? fetchedSeasons.first(where: { $0.season.seasonNumber > 0 })?.season.seasonNumber
-                ?? fetchedSeasons.first?.season.seasonNumber
+                ?? seasonRows.first(where: { $0.season.seasonNumber > 0 })?.season.seasonNumber
+                ?? seasonRows.first?.season.seasonNumber
             selectedSeasonNumber = preferred
         }
         isLoading = false
     }
 
+    private func loadPreviewSeries() async {
+        let cached = PlaybillSeriesPreviewCache.entry(for: show.tmdbID)
+        var details = cached?.details ?? refreshedShow ?? show
+        var summaries = cached?.seasons ?? seasonRows.map(\.season)
+        let needsDetails = details.overview == nil
+            || (details.overview?.isEmpty ?? true)
+            || details.genres.isEmpty
+            || details.seriesStatus == nil
+            || details.voteAverage == nil
+        let needsSeasons = summaries.isEmpty
+        if (needsDetails || needsSeasons), connectivity.isOnline, PlaybillPreferencesStore.isConfigured {
+            do {
+                async let detailsTask = TMDBClient.fetchTVShow(id: show.tmdbID)
+                async let seasonsTask = TMDBClient.fetchSeasonSummaries(showID: show.tmdbID)
+                let resolved = try await (detailsTask, seasonsTask)
+                details = resolved.0
+                summaries = resolved.1
+            } catch {
+                if needsDetails, let fetched = try? await TMDBClient.fetchTVShow(id: show.tmdbID) {
+                    details = fetched
+                }
+                if needsSeasons, let fetched = try? await TMDBClient.fetchSeasonSummaries(showID: show.tmdbID) {
+                    summaries = fetched
+                }
+            }
+        }
+        if needsDetails || details.seriesStatus != nil || details.voteAverage != nil {
+            refreshedShow = details
+        }
+        if !summaries.isEmpty {
+            let priorRows = seasonRows
+            let cachedEpisodes = cached?.episodes ?? [:]
+            seasonRows = summaries.map { summary in
+                let existing = priorRows.first(where: { $0.season.seasonNumber == summary.seasonNumber })
+                let mergedSummary = existing.map { row in
+                    TMDBSeasonSummary(
+                        seasonNumber: summary.seasonNumber,
+                        episodeCount: max(summary.episodeCount, row.episodes.count),
+                        name: summary.name ?? row.season.name
+                    )
+                } ?? summary
+                let episodes = (existing?.episodes.isEmpty == false)
+                    ? (existing?.episodes ?? [])
+                    : (cachedEpisodes[summary.seasonNumber] ?? [])
+                return (season: mergedSummary, episodes: episodes)
+            }
+            if selectedSeasonNumber == nil
+                || !seasonRows.contains(where: { $0.season.seasonNumber == selectedSeasonNumber }) {
+                selectedSeasonNumber = seasonRows.first(where: { $0.season.seasonNumber > 0 })?.season.seasonNumber
+                    ?? seasonRows.first?.season.seasonNumber
+            }
+            PlaybillSeriesPreviewCache.store(
+                tmdbID: show.tmdbID,
+                details: details,
+                seasons: seasonRows.map(\.season),
+                episodes: Dictionary(
+                    uniqueKeysWithValues: seasonRows.map { ($0.season.seasonNumber, $0.episodes) }
+                )
+            )
+        }
+        isLoading = false
+    }
+
+    private func loadSeasonEpisodesIfNeeded(_ seasonNumber: Int) async {
+        guard let index = seasonRows.firstIndex(where: { $0.season.seasonNumber == seasonNumber }) else {
+            return
+        }
+        guard seasonRows[index].episodes.isEmpty,
+              !loadingSeasonEpisodes.contains(seasonNumber) else { return }
+        attemptedSeasonLoads.insert(seasonNumber)
+        guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else { return }
+        loadingSeasonEpisodes.insert(seasonNumber)
+        defer { loadingSeasonEpisodes.remove(seasonNumber) }
+        let episodes = (try? await TMDBClient.fetchSeasonEpisodes(
+            showID: show.tmdbID,
+            season: seasonNumber
+        )) ?? []
+        guard let currentIndex = seasonRows.firstIndex(where: { $0.season.seasonNumber == seasonNumber }) else {
+            return
+        }
+        var rows = seasonRows
+        rows[currentIndex].episodes = episodes
+        seasonRows = rows
+        PlaybillSeriesPreviewCache.store(
+            tmdbID: show.tmdbID,
+            details: refreshedShow ?? show,
+            seasons: rows.map(\.season),
+            episodes: Dictionary(
+                uniqueKeysWithValues: rows.map { ($0.season.seasonNumber, $0.episodes) }
+            )
+        )
+    }
+
     private func refreshWatchedState() {
         watchHistoryRevision &+= 1
+        storeRevision &+= 1
         watchedEpisodeIDs = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
         episodeWatchStats = PlaybillStore.episodeWatchStats(for: displayShow)
         guard let current = summary else { return }
@@ -2113,6 +2489,7 @@ struct PlaybillShowDetailView: View {
 
     private func refreshProgressState() async {
         _ = await PlaybillShowProgress.reconcileTrackingState(for: show.id, allowNetwork: true)
+        storeRevision &+= 1
         watchedEpisodeIDs = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
         if let refreshed = await PlaybillShowProgress.progressSummary(for: show.id, allowNetwork: true) {
             summary = refreshed

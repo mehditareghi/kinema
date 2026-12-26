@@ -26,30 +26,54 @@ public enum PlaybillShowProgress {
         return airDay >= cutoff
     }
 
-    /// Count aired-but-unwatched episodes from the local snapshot inside the new window.
+    /// Count aired-but-unwatched episodes from local snapshots inside the new
+    /// window. Uses one database read + one watched-index read for all shows and
+    /// never hydrates season/episode caches, so tab badges stay cheap.
+    public static func recentUnwatchedEpisodeCounts(
+        for showTargetIDs: [String],
+        relativeTo now: Date = Date()
+    ) -> [String: Int] {
+        guard !showTargetIDs.isEmpty else { return [:] }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        guard let cutoff = calendar.date(
+            byAdding: .day,
+            value: -(newEpisodeWindowDays - 1),
+            to: today
+        ) else { return [:] }
+
+        let db = PlaybillStore.rawDatabase()
+        let watchedByShow = watchedEpisodeIDsByShow()
+        var counts: [String: Int] = [:]
+        for showID in Set(showTargetIDs) {
+            guard let show = db.catalog[showID], show.kind == .tvShow,
+                  let snapshot = db.showMetadataSnapshots[showID]
+            else { continue }
+            let watched = watchedByShow[showID] ?? []
+            var count = 0
+            for season in snapshot.seasons where season.seasonNumber > 0 {
+                for episode in season.episodes {
+                    guard let airDate = episode.airDate else { continue }
+                    let airDay = calendar.startOfDay(for: airDate)
+                    guard airDay <= today, airDay >= cutoff else { continue }
+                    let episodeID = CatalogEntry.episodeID(
+                        showTmdbID: show.tmdbID,
+                        season: season.seasonNumber,
+                        episode: episode.episodeNumber
+                    )
+                    if !watched.contains(episodeID) { count += 1 }
+                }
+            }
+            if count > 0 { counts[showID] = count }
+        }
+        return counts
+    }
+
     public static func recentUnwatchedEpisodeCount(
         for showTargetID: String,
         relativeTo now: Date = Date()
     ) -> Int {
-        guard let show = PlaybillStore.entry(for: showTargetID), show.kind == .tvShow,
-              let snapshot = PlaybillStore.showMetadataSnapshot(for: show.id)
-        else { return 0 }
-        let watched = watchedEpisodeIDs(for: showTargetID)
-        var count = 0
-        for season in snapshot.seasons where season.seasonNumber > 0 {
-            for episode in season.episodes {
-                guard let airDate = episode.airDate,
-                      isNewlyAired(airDate, relativeTo: now)
-                else { continue }
-                let episodeID = CatalogEntry.episodeID(
-                    showTmdbID: show.tmdbID,
-                    season: season.seasonNumber,
-                    episode: episode.episodeNumber
-                )
-                if !watched.contains(episodeID) { count += 1 }
-            }
-        }
-        return count
+        recentUnwatchedEpisodeCounts(for: [showTargetID], relativeTo: now)[showTargetID] ?? 0
     }
 
     public static func invalidateWatchedEpisodeCache() {

@@ -114,6 +114,7 @@ public struct PlaybillView: View {
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var pendingIdentificationCount = 0
     @State private var newEpisodeCount = 0
+    @State private var badgeRefreshTask: Task<Void, Never>?
     @State private var syncErrorMessage: String?
     @State private var syncPendingCount = 0
     @State private var syncSignedIn = false
@@ -150,11 +151,12 @@ public struct PlaybillView: View {
             #endif
             refreshConfigured()
             refreshOfflineStatus()
+            refreshNewEpisodeCount()
             statusToken = EventBus.shared.subscribe { event in
                 switch event {
-                case .playbillUpdated, .watchProgressUpdated:
+                case .playbillUpdated:
                     refreshOfflineStatus()
-                    refreshNewEpisodeCount()
+                    scheduleNewEpisodeBadgeRefresh()
                 case .openPlaybillAir:
                     withAnimation(.easeInOut(duration: 0.18)) { section = .air }
                 default:
@@ -173,6 +175,7 @@ public struct PlaybillView: View {
             handlePendingShowIfNeeded()
         }
         .onDisappear {
+            badgeRefreshTask?.cancel()
             if let statusToken { EventBus.shared.unsubscribe(statusToken) }
         }
     }
@@ -218,16 +221,23 @@ public struct PlaybillView: View {
         syncSignedIn = KinemaAuthStore.isSignedIn
         syncErrorMessage = KinemaPlaybillSync.lastError
         syncPendingCount = KinemaPlaybillSync.pendingChangeCount
-        refreshNewEpisodeCount()
+    }
+
+    private func scheduleNewEpisodeBadgeRefresh() {
+        badgeRefreshTask?.cancel()
+        badgeRefreshTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            refreshNewEpisodeCount()
+        }
     }
 
     private func refreshNewEpisodeCount() {
-        let activeShows = PlaybillStore.trackedShows().filter {
+        let activeIDs = PlaybillStore.trackedShows().filter {
             $0.status == .watching || $0.status == .waiting
-        }
-        newEpisodeCount = activeShows.reduce(0) { total, tracked in
-            total + PlaybillShowProgress.recentUnwatchedEpisodeCount(for: tracked.targetID)
-        }
+        }.map(\.targetID)
+        let counts = PlaybillShowProgress.recentUnwatchedEpisodeCounts(for: activeIDs)
+        newEpisodeCount = counts.values.reduce(0, +)
     }
 
     private func sectionNewBadgeCount(_ item: PlaybillSection) -> Int {
@@ -724,6 +734,8 @@ struct PlaybillListsSection: View {
     @State private var lists: [PlaybillList] = []
     @State private var watchLaterEntries: [PlaybillListEntry] = []
     @State private var rankedWatchLaterIDs: [String] = []
+    @State private var lastRankingSignature = ""
+    @State private var isRankingLoading = false
     @State private var refreshID = UUID()
     @State private var playbillToken: UUID?
     @State private var showCreateList = false
@@ -775,14 +787,17 @@ struct PlaybillListsSection: View {
             }
         }
         .id(refreshID)
-        .task { await loadTasteRanking() }
         .onAppear {
             reload()
+            Task { await loadTasteRanking() }
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
-                case .playbillUpdated, .discoverFeedbackChanged:
+                case .playbillUpdated:
                     reload()
                     Task { await loadTasteRanking() }
+                case .discoverFeedbackChanged:
+                    reload()
+                    Task { await loadTasteRanking(force: true) }
                 default:
                     break
                 }
@@ -872,12 +887,26 @@ struct PlaybillListsSection: View {
         }
     }
 
-    private func loadTasteRanking() async {
+    private func loadTasteRanking(force: Bool = false) async {
         guard PlaybillPreferencesStore.isConfigured else { return }
+        guard !watchLaterEntries.isEmpty else {
+            rankedWatchLaterIDs = []
+            lastRankingSignature = ""
+            return
+        }
+        let signature = watchLaterEntries
+            .map { "\($0.entry.id):\($0.item.addedAt.timeIntervalSince1970)" }
+            .sorted()
+            .joined(separator: "|")
+        guard force || signature != lastRankingSignature else { return }
+        guard !isRankingLoading else { return }
+        isRankingLoading = true
+        defer { isRankingLoading = false }
         guard let sections = try? await TMDBClient.personalizedDiscover(limit: 20),
               let section = sections.first(where: { $0.id == "watchlistForYou" })
         else { return }
         rankedWatchLaterIDs = section.items.map(\.id)
+        lastRankingSignature = signature
     }
 
     private var emptyLists: some View {
@@ -1607,6 +1636,9 @@ struct PlaybillMyPlaybillProfileSection: View {
             trackedShows: trackedShows,
             fullActivities: full
         )
+        let recentUnwatchedByShow = PlaybillShowProgress.recentUnwatchedEpisodeCounts(
+            for: trackedShows.map(\.targetID)
+        )
         var activeRewatchByShow: [String: (episode: CatalogEntry, progress: TitlePlaybackProgress)] = [:]
         for (targetID, playback) in db.playbackProgress where playback.hasPartialResume {
             guard watchedTargetIDs.contains(targetID),
@@ -1672,7 +1704,7 @@ struct PlaybillMyPlaybillProfileSection: View {
                     ?? tracked.trackedAt,
                 activityID: latest?.id,
                 repeatCount: PlaybillStore.seriesRepeatWatchCount(for: show.id),
-                newEpisodeCount: PlaybillShowProgress.recentUnwatchedEpisodeCount(for: show.id)
+                newEpisodeCount: recentUnwatchedByShow[show.id] ?? 0
             ))
         }
 
@@ -2354,6 +2386,7 @@ struct PlaybillDiscoverTab: View {
     @State private var watchedAt = Date()
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var searchTask: Task<Void, Never>?
+    @State private var personalizedReloadTask: Task<Void, Never>?
     @State private var libraryRevision = 0
     @State private var playbillToken: UUID?
     @FocusState private var focused: Bool
@@ -2414,19 +2447,13 @@ struct PlaybillDiscoverTab: View {
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
                 case .playbillUpdated, .watchProgressUpdated:
-                    Task { @MainActor in
-                        invalidateLibraryState()
-                        if !isQueryActive {
-                            await loadPersonalized()
-                        }
-                    }
+                    invalidateLibraryState()
+                    schedulePersonalizedReload()
                 case .discoverFeedbackChanged:
                     Task { @MainActor in
                         await loadFeedback()
-                        if !isQueryActive {
-                            await loadPersonalized()
-                        }
                     }
+                    schedulePersonalizedReload()
                 default:
                     break
                 }
@@ -2434,6 +2461,7 @@ struct PlaybillDiscoverTab: View {
         }
         .onDisappear {
             searchTask?.cancel()
+            personalizedReloadTask?.cancel()
             if let playbillToken { EventBus.shared.unsubscribe(playbillToken) }
         }
     }
@@ -2600,14 +2628,10 @@ struct PlaybillDiscoverTab: View {
                 }
             }
 
-            Menu {
-                Button(role: .destructive) {
-                    dismissResult(result)
-                } label: {
-                    Label("Not interested", systemImage: "eye.slash")
-                }
+            Button {
+                dismissResult(result)
             } label: {
-                Image(systemName: "ellipsis.circle.fill")
+                Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
                     .padding(4)
@@ -2615,7 +2639,7 @@ struct PlaybillDiscoverTab: View {
             }
             .buttonStyle(.plain)
             .padding(5)
-            .accessibilityLabel("Options for \(result.title)")
+            .accessibilityLabel("Not interested in \(result.title)")
         }
         .frame(width: 96, alignment: .topLeading)
         .contextMenu {
@@ -2648,6 +2672,15 @@ struct PlaybillDiscoverTab: View {
                 dismissedIDs.remove(result.id)
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func schedulePersonalizedReload() {
+        personalizedReloadTask?.cancel()
+        personalizedReloadTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, !isQueryActive else { return }
+            await loadPersonalized()
         }
     }
 

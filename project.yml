@@ -46,6 +46,11 @@ settings:
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
+  configs:
+    Debug:
+      APS_ENVIRONMENT: development
+    Release:
+      APS_ENVIRONMENT: production
 
 targetTemplates:
   KinemaApp:
@@ -72,8 +77,6 @@ targetTemplates:
         INFOPLIST_KEY_UIStatusBarHidden: YES
         ENABLE_PREVIEWS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-    entitlements:
-      path: Apps/Kinema/Kinema.entitlements
     info:
       path: Apps/Kinema/Info.plist
       properties:
@@ -161,6 +164,11 @@ targets:
       base:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Config/Kinema-iOS-Debug.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Config/Kinema-iOS.entitlements
   Kinema_macOS:
     templates: [KinemaApp]
     platform: macOS
@@ -171,9 +179,19 @@ targets:
       base:
         INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 Kinema Contributors"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Config/Kinema-macOS-Debug.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Config/Kinema-macOS.entitlements
   Kinema_tvOS:
     templates: [KinemaApp]
     platform: tvOS
+    entitlements:
+      path: Apps/Kinema/Kinema.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.kinema.app
 
   KinemaCLI:
     type: tool
@@ -267,6 +285,9 @@ targets:
         SKIP_INSTALL: YES
     entitlements:
       path: Apps/KinemaWidget/KinemaWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.kinema.app
     info:
       path: Apps/KinemaWidget/Info.plist
       properties:

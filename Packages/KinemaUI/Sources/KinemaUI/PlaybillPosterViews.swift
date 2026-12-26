@@ -804,6 +804,7 @@ struct PlaybillShowDetailView: View {
     @State private var confirmsStopTracking = false
     @State private var episodeHistoryRequest: PlaybillEpisodeHistoryRequest?
     @State private var refreshedShow: CatalogEntry?
+    @State private var showAlertsEnabled = true
 
     private var displayShow: CatalogEntry { refreshedShow ?? show }
     private var isTracked: Bool { PlaybillStore.isTracked(targetID: show.id) }
@@ -843,10 +844,12 @@ struct PlaybillShowDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task(id: show.id) {
+            showAlertsEnabled = PlaybillRemoteAlerts.isShowAlertEnabled(show.id)
             await PlaybillShowProgress.warmCache(for: show.id)
             await loadInitial()
         }
         .onAppear {
+            showAlertsEnabled = PlaybillRemoteAlerts.isShowAlertEnabled(show.id)
             playbillToken = EventBus.shared.subscribe { event in
                 if case .playbillUpdated = event {
                     refreshWatchedState()
@@ -957,6 +960,7 @@ struct PlaybillShowDetailView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
                 }
+                showAlertsToggle
             }
         } else if let tracked = PlaybillStore.trackedShow(for: show.id) {
             VStack(alignment: .leading, spacing: 12) {
@@ -984,7 +988,36 @@ struct PlaybillShowDetailView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
                 }
+                showAlertsToggle
             }
+        }
+    }
+
+    private var showAlertsToggle: some View {
+        Toggle(isOn: Binding(
+            get: { showAlertsEnabled },
+            set: { enabled in
+                showAlertsEnabled = enabled
+                PlaybillRemoteAlerts.setShowAlertEnabled(show.id, enabled: enabled)
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(KinemaCopy.playbillShowAlerts)
+                    .font(KinemaType.label)
+                    .foregroundStyle(KinemaTheme.paper)
+                Text(KinemaCopy.playbillShowAlertsSubtitle)
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(KinemaTheme.accent)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
         }
     }
 

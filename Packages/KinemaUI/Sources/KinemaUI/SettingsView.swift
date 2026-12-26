@@ -11,6 +11,9 @@ public struct SettingsView: View {
     @State private var fontFamilies: [SubtitleFontOption] = []
     @State private var selectedCategory: SettingsCategory = .appearance
     @State private var airAlertsEnabled = PlaybillPreferencesStore.episodeAirAlertsEnabled
+    @State private var quietHoursEnabled = PlaybillRemoteAlerts.quietHoursEnabled
+    @State private var quietHoursStartMinutes = PlaybillRemoteAlerts.quietHoursStartMinutes
+    @State private var quietHoursEndMinutes = PlaybillRemoteAlerts.quietHoursEndMinutes
     private let isStandalone: Bool
     private let initialSection: String?
 
@@ -40,6 +43,7 @@ public struct SettingsView: View {
         }
         .onAppear {
             _ = SubtitleFontRegistry.prepare()
+            refreshPlaybillAlertState()
             if fontFamilies.isEmpty {
                 fontFamilies = SubtitleFontRegistry.availableFontFamilies()
             }
@@ -466,8 +470,63 @@ public struct SettingsView: View {
                         }
                     )
                 )
+
+                if airAlertsEnabled {
+                    SettingsToggleRow(
+                        title: KinemaCopy.playbillQuietHours,
+                        subtitle: KinemaCopy.playbillQuietHoursSubtitle,
+                        isOn: Binding(
+                            get: { quietHoursEnabled },
+                            set: { enabled in
+                                quietHoursEnabled = enabled
+                                PlaybillRemoteAlerts.quietHoursEnabled = enabled
+                                scheduleAlertPreferencePush()
+                            }
+                        )
+                    )
+
+                    if quietHoursEnabled {
+                        SettingsTimeRow(
+                            title: KinemaCopy.playbillQuietHoursStart,
+                            minutes: Binding(
+                                get: { quietHoursStartMinutes },
+                                set: { value in
+                                    quietHoursStartMinutes = value
+                                    PlaybillRemoteAlerts.quietHoursStartMinutes = value
+                                    scheduleAlertPreferencePush()
+                                }
+                            )
+                        )
+
+                        SettingsTimeRow(
+                            title: KinemaCopy.playbillQuietHoursEnd,
+                            minutes: Binding(
+                                get: { quietHoursEndMinutes },
+                                set: { value in
+                                    quietHoursEndMinutes = value
+                                    PlaybillRemoteAlerts.quietHoursEndMinutes = value
+                                    scheduleAlertPreferencePush()
+                                }
+                            )
+                        )
+                    }
+                }
                 #endif
             }
+        }
+    }
+
+    private func refreshPlaybillAlertState() {
+        airAlertsEnabled = PlaybillPreferencesStore.episodeAirAlertsEnabled
+        quietHoursEnabled = PlaybillRemoteAlerts.quietHoursEnabled
+        quietHoursStartMinutes = PlaybillRemoteAlerts.quietHoursStartMinutes
+        quietHoursEndMinutes = PlaybillRemoteAlerts.quietHoursEndMinutes
+    }
+
+    private func scheduleAlertPreferencePush() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            await PlaybillRemoteAlerts.pushPreferences()
         }
     }
 
@@ -819,6 +878,47 @@ private struct SettingsToggleRow: View {
             }
         }
         .tint(KinemaTheme.accent)
+    }
+}
+
+private struct SettingsTimeRow: View {
+    let title: String
+    @Binding var minutes: Int
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(KinemaType.label)
+            Spacer(minLength: 12)
+            DatePicker(
+                "",
+                selection: Binding(
+                    get: { dateFromMinutes },
+                    set: { minutes = minutesFrom($0) }
+                ),
+                displayedComponents: .hourAndMinute
+            )
+            .labelsHidden()
+            #if os(iOS)
+            .datePickerStyle(.compact)
+            #endif
+        }
+    }
+
+    private var dateFromMinutes: Date {
+        let clamped = min(23 * 60 + 59, max(0, minutes))
+        let calendar = Calendar.current
+        return calendar.date(
+            bySettingHour: clamped / 60,
+            minute: clamped % 60,
+            second: 0,
+            of: Date()
+        ) ?? Date()
+    }
+
+    private func minutesFrom(_ date: Date) -> Int {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
     }
 }
 

@@ -9,6 +9,11 @@ import KinemaSharing
 
 @main
 struct KinemaApp: App {
+    #if os(iOS) || os(tvOS)
+    @UIApplicationDelegateAdaptor(KinemaAppDelegate.self) private var appDelegate
+    #elseif os(macOS)
+    @NSApplicationDelegateAdaptor(KinemaAppDelegate.self) private var appDelegate
+    #endif
     @State private var viewModel = PlayerViewModel()
     @State private var airAlertBusToken: UUID?
     @State private var airAlertRefreshTask: Task<Void, Never>?
@@ -40,6 +45,7 @@ struct KinemaApp: App {
                                 await PlaybillShowProgress.reconcileTrackedShowsIfNeeded()
                             }
                         }
+                        await PlaybillRemoteAlerts.activate()
                         await PlaybillAirAlertScheduler.refresh()
                     }
                     Task { @MainActor in
@@ -68,6 +74,7 @@ struct KinemaApp: App {
                             if KinemaAuthStore.isSignedIn {
                                 await PlaybillShowProgress.reconcileTrackedShowsIfNeeded()
                             }
+                            await PlaybillRemoteAlerts.activate()
                             await PlaybillAirAlertScheduler.refresh()
                         }
                         scheduleWidgetRefresh(immediate: true)
@@ -119,7 +126,9 @@ struct KinemaApp: App {
 
     private func handleDeepLink(_ link: KinemaDeepLink) {
         if link.action == .playbill {
-            if link.playbillSection == "air" {
+            if let showID = link.playbillShowID, !showID.isEmpty {
+                EventBus.shared.emit(.openPlaybillShow(showID))
+            } else if link.playbillSection == "air" {
                 EventBus.shared.emit(.openPlaybillAir)
             } else {
                 viewModel.librarySection = .playbill
@@ -191,6 +200,53 @@ struct KinemaApp: App {
     #endif
 }
 
-#if os(macOS)
+#if os(iOS) || os(tvOS)
+import UIKit
+
+final class KinemaAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // Must be set before launch returns so cold notification taps route.
+        PlaybillRemoteAlerts.installNotificationDelegateIfNeeded()
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        PlaybillRemoteAlerts.didRegister(deviceToken: deviceToken)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        PlaybillRemoteAlerts.didFailToRegister(error: error)
+    }
+}
+#elseif os(macOS)
 import AppKit
+
+final class KinemaAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        PlaybillRemoteAlerts.installNotificationDelegateIfNeeded()
+    }
+
+    func application(
+        _ application: NSApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        PlaybillRemoteAlerts.didRegister(deviceToken: deviceToken)
+    }
+
+    func application(
+        _ application: NSApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        PlaybillRemoteAlerts.didFailToRegister(error: error)
+    }
+}
 #endif

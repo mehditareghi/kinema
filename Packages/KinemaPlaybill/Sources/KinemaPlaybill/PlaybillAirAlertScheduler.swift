@@ -26,14 +26,21 @@ public enum PlaybillAirAlertScheduler {
             PlaybillPreferencesStore.episodeAirAlertsEnabled = granted
             if granted {
                 installDelegateIfNeeded()
-                await refresh()
+                await PlaybillRemoteAlerts.pushPreferencesAndRefreshRegistration()
+                if PlaybillRemoteAlerts.isRemoteActive {
+                    await cancelAll()
+                } else {
+                    await refresh()
+                }
             } else {
+                await PlaybillRemoteAlerts.pushPreferencesAndRefreshRegistration()
                 await cancelAll()
             }
             return granted
         }
         PlaybillPreferencesStore.episodeAirAlertsEnabled = false
         await cancelAll()
+        await PlaybillRemoteAlerts.pushPreferencesAndRefreshRegistration()
         return false
         #else
         PlaybillPreferencesStore.episodeAirAlertsEnabled = false
@@ -49,6 +56,12 @@ public enum PlaybillAirAlertScheduler {
             return
         }
         installDelegateIfNeeded()
+        // Remote APNs delivery owns alerts once the device token is registered;
+        // local morning reminders only run as the fallback.
+        if PlaybillRemoteAlerts.isRemoteActive {
+            await cancelAll()
+            return
+        }
 
         let (days, _) = await PlaybillScheduleBuilder.load(
             horizonDays: PlaybillScheduleBuilder.defaultHorizonDays,
@@ -116,6 +129,9 @@ public enum PlaybillAirAlertScheduler {
         calendar: Calendar,
         now: Date
     ) -> UNNotificationRequest? {
+        guard !PlaybillRemoteAlerts.isWithinQuietHours(hour: morningHour, minute: 0) else {
+            return nil
+        }
         let airDay = calendar.startOfDay(for: item.airDate)
         var components = calendar.dateComponents([.year, .month, .day], from: airDay)
         components.hour = morningHour
@@ -176,7 +192,7 @@ public enum PlaybillAirAlertScheduler {
         }
     }
 
-    private static func installDelegateIfNeeded() {
+    static func installDelegateIfNeeded() {
         let center = UNUserNotificationCenter.current()
         if center.delegate == nil {
             center.delegate = PlaybillAirAlertNotificationDelegate.shared
@@ -186,7 +202,7 @@ public enum PlaybillAirAlertScheduler {
 }
 
 #if os(iOS) || os(macOS)
-/// Presents banners while foregrounded and routes taps into Playbill → On the air.
+/// Presents banners while foregrounded and routes taps into Playbill.
 final class PlaybillAirAlertNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = PlaybillAirAlertNotificationDelegate()
 
@@ -202,7 +218,20 @@ final class PlaybillAirAlertNotificationDelegate: NSObject, UNUserNotificationCe
         didReceive response: UNNotificationResponse
     ) async {
         let info = response.notification.request.content.userInfo
-        guard (info["kind"] as? String) == "airAlert" else { return }
+        let kind = info["kind"] as? String
+        if kind == "newEpisode" {
+            let showID = (info["showID"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            await MainActor.run {
+                if showID.isEmpty {
+                    EventBus.shared.emit(.openPlaybillAir)
+                } else {
+                    EventBus.shared.emit(.openPlaybillShow(showID))
+                }
+            }
+            return
+        }
+        guard kind == "airAlert" else { return }
         await MainActor.run {
             EventBus.shared.emit(.openPlaybillAir)
         }

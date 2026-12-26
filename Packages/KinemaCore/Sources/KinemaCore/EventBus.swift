@@ -18,6 +18,8 @@ public enum KinemaEvent: Sendable {
     case playbillMatchPromptRequested
     /// Open Playbill → On the air (e.g. air-alert notification tap).
     case openPlaybillAir
+    /// Open a specific tracked show from a new-episode notification/deep link.
+    case openPlaybillShow(String)
     case resumedFrom(TimeInterval)
     case libraryChanged
 }

@@ -90,6 +90,8 @@ public enum KinemaAuthStore {
         let json = try await sendAuthJSON(request)
         try persistTokens(email: trimmedEmail, json: json)
         KinemaPlaybillSync.resetForAccountChange()
+        PlaybillRemoteAlerts.resetForAccountChange()
+        Task { @MainActor in await PlaybillRemoteAlerts.activate() }
     }
 
     public static func register(email: String, password: String) async throws {
@@ -117,6 +119,8 @@ public enum KinemaAuthStore {
         let json = try await sendAuthJSON(request, createdOK: true)
         try persistTokens(email: trimmedEmail, json: json)
         KinemaPlaybillSync.resetForAccountChange()
+        PlaybillRemoteAlerts.resetForAccountChange()
+        Task { @MainActor in await PlaybillRemoteAlerts.activate() }
     }
 
     /// Backward-compatible alias.
@@ -130,12 +134,17 @@ public enum KinemaAuthStore {
         try? FileManager.default.removeItem(at: storeURL())
         try? FileManager.default.removeItem(at: storeURL(legacy: true))
         KinemaPlaybillSync.resetForAccountChange()
+        PlaybillRemoteAlerts.resetForAccountChange()
     }
 
     /// Sign out locally immediately, then revoke the refresh token best-effort.
     public static func signOut() {
+        let accessToken = PlaybillRemoteAlerts.prepareForSignOut()
         let auth = load()
         clearLocalSession()
+        if let accessToken, !accessToken.isEmpty {
+            PlaybillRemoteAlerts.unregisterAfterSignOut(accessToken: accessToken)
+        }
         guard let refresh = auth?.refreshToken, !refresh.isEmpty,
               let url = endpointURL("api/auth/logout/") else { return }
         Task {

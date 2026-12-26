@@ -16,6 +16,8 @@ public struct KinemaDeepLink: Sendable, Equatable {
     public let mpvOptions: [String: String]
     /// Playbill section raw value when `action == .playbill` (e.g. `air`).
     public let playbillSection: String?
+    /// Tracked-show target ID to open when `action == .playbill`.
+    public let playbillShowID: String?
 
     public init(
         action: Action,
@@ -25,7 +27,8 @@ public struct KinemaDeepLink: Sendable, Equatable {
         fullScreen: Bool = false,
         enqueue: Bool = false,
         mpvOptions: [String: String] = [:],
-        playbillSection: String? = nil
+        playbillSection: String? = nil,
+        playbillShowID: String? = nil
     ) {
         self.action = action
         self.mediaURL = mediaURL
@@ -35,6 +38,7 @@ public struct KinemaDeepLink: Sendable, Equatable {
         self.enqueue = enqueue
         self.mpvOptions = mpvOptions
         self.playbillSection = playbillSection
+        self.playbillShowID = playbillShowID
     }
 }
 
@@ -65,6 +69,7 @@ public enum DeepLinkParser {
         var enqueue = false
         var mpvOptions: [String: String] = [:]
         var playbillSection: String?
+        var playbillShowID: String?
 
         for item in components.queryItems ?? [] {
             switch item.name.lowercased() {
@@ -82,6 +87,11 @@ public enum DeepLinkParser {
                 enqueue = item.value == "1" || item.value?.lowercased() == "true"
             case "section":
                 playbillSection = item.value?.lowercased()
+            case "show":
+                if let value = item.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !value.isEmpty {
+                    playbillShowID = value
+                }
             default:
                 if item.name.hasPrefix("mpv_"), let value = item.value {
                     let key = String(item.name.dropFirst(4)).replacingOccurrences(of: "_", with: "-")
@@ -98,7 +108,8 @@ public enum DeepLinkParser {
             fullScreen: fullScreen,
             enqueue: enqueue,
             mpvOptions: mpvOptions,
-            playbillSection: playbillSection
+            playbillSection: playbillSection,
+            playbillShowID: playbillShowID
         )
     }
 

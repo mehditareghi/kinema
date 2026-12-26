@@ -33,6 +33,8 @@ public final class PlayerViewModel {
     public var librarySection: LibrarySection = .collection
     /// When set, Preferences opens to this section (e.g. `"playbill"`).
     public var settingsInitialSection: String?
+    /// Tracked show to push in Playbill after a notification/deep-link tap.
+    public var pendingPlaybillShowID: String?
     public let libraryBrowse = LibraryBrowseState()
 
     private var hideControlsTask: Task<Void, Never>?
@@ -326,6 +328,10 @@ public final class PlayerViewModel {
                 cancelAutoHideControls()
                 showControls = false
             }
+        case .openPlaybillAir:
+            librarySection = .playbill
+        case .openPlaybillShow(let showID):
+            openPlaybillShow(showID)
         default:
             break
         }
@@ -334,6 +340,14 @@ public final class PlayerViewModel {
     public func openPlaybillSettings() {
         settingsInitialSection = "playbill"
         librarySection = .preferences
+    }
+
+    /// Select Playbill and push the given tracked show once it appears.
+    public func openPlaybillShow(_ showID: String) {
+        let trimmed = showID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pendingPlaybillShowID = trimmed
+        librarySection = .playbill
     }
 
     public func confirmPlaybillMatch(_ candidate: PlaybillMatchCandidate) {

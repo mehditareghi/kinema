@@ -114,6 +114,7 @@ public struct PlaybillView: View {
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var pendingIdentificationCount = 0
     @State private var statusToken: UUID?
+    @State private var showFromAlert: CatalogEntry?
 
     private var accent: Color { KinemaTheme.accent }
 
@@ -155,12 +156,16 @@ public struct PlaybillView: View {
                     break
                 }
             }
+            handlePendingShowIfNeeded()
             if connectivity.isOnline {
                 Task {
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     await PendingWatchResolver.retryAll()
                 }
             }
+        }
+        .onChange(of: viewModel.pendingPlaybillShowID) { _, _ in
+            handlePendingShowIfNeeded()
         }
         .onDisappear {
             if let statusToken { EventBus.shared.unsubscribe(statusToken) }
@@ -179,6 +184,22 @@ public struct PlaybillView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .navigationDestination(for: PlaybillRoute.self) { route in
             destination(for: route)
+        }
+        .navigationDestination(item: $showFromAlert) { show in
+            PlaybillShowDetailView(show: show, viewModel: viewModel)
+        }
+    }
+
+    private func handlePendingShowIfNeeded() {
+        guard let raw = viewModel.pendingPlaybillShowID else { return }
+        viewModel.pendingPlaybillShowID = nil
+        let showID = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !showID.isEmpty else { return }
+        if let entry = PlaybillStore.entry(for: showID), entry.kind == .tvShow {
+            withAnimation(.easeInOut(duration: 0.18)) { section = .timeline }
+            showFromAlert = entry
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) { section = .air }
         }
     }
 

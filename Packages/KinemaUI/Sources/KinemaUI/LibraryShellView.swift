@@ -59,8 +59,11 @@ public struct LibraryShellView: View {
             }
             #endif
             airAlertToken = EventBus.shared.subscribe { event in
-                if case .openPlaybillAir = event {
+                switch event {
+                case .openPlaybillAir, .openPlaybillShow:
                     viewModel.librarySection = .playbill
+                default:
+                    break
                 }
             }
         }

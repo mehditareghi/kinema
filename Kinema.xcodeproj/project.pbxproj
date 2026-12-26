@@ -709,7 +709,7 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Apps/Kinema/Kinema.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "Config/Kinema-iOS-Debug.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -735,6 +735,7 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APS_ENVIRONMENT = development;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -803,9 +804,11 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Apps/KinemaWidget/KinemaWidget.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Apps/KinemaWidget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.kinema.app.widget;
 				PRODUCT_NAME = KinemaWidgetExtension;
 				SDKROOT = iphoneos;
@@ -819,6 +822,7 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APS_ENVIRONMENT = production;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -966,7 +970,7 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Apps/Kinema/Kinema.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "Config/Kinema-macOS-Debug.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -990,9 +994,11 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Apps/KinemaWidget/KinemaWidget.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Apps/KinemaWidget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.kinema.app.widget;
 				PRODUCT_NAME = KinemaWidgetExtension;
 				SDKROOT = iphoneos;
@@ -1047,7 +1053,7 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Apps/Kinema/Kinema.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "Config/Kinema-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1073,7 +1079,7 @@
 			baseConfigurationReference = FCAF6587F98BEF4CC7FE676C /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Apps/Kinema/Kinema.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "Config/Kinema-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;

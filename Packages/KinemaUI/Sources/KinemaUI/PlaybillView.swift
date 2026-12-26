@@ -233,11 +233,7 @@ public struct PlaybillView: View {
     }
 
     private func refreshNewEpisodeCount() {
-        let activeIDs = PlaybillStore.trackedShows().filter {
-            $0.status == .watching || $0.status == .waiting
-        }.map(\.targetID)
-        let counts = PlaybillShowProgress.recentUnwatchedEpisodeCounts(for: activeIDs)
-        newEpisodeCount = counts.values.reduce(0, +)
+        newEpisodeCount = PlaybillProgrammeBuilder.newEpisodeShowIDs().count
     }
 
     private func sectionNewBadgeCount(_ item: PlaybillSection) -> Int {
@@ -1587,8 +1583,8 @@ struct PlaybillMyPlaybillProfileSection: View {
                             .font(KinemaType.labelStrong)
                             .foregroundStyle(KinemaTheme.paper)
                             .lineLimit(1)
-                        if item.newEpisodeCount > 0 {
-                            Text(item.newEpisodeCount > 1 ? "\(item.newEpisodeCount) NEW" : "NEW")
+                        if item.isNewEpisode {
+                            Text("NEW")
                                 .font(KinemaType.microBold)
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 6)
@@ -1674,9 +1670,7 @@ struct PlaybillMyPlaybillProfileSection: View {
             trackedShows: trackedShows,
             fullActivities: full
         )
-        let recentUnwatchedByShow = PlaybillShowProgress.recentUnwatchedEpisodeCounts(
-            for: trackedShows.map(\.targetID)
-        )
+        let newEpisodeShowIDs = PlaybillProgrammeBuilder.newEpisodeShowIDs()
         var activeRewatchByShow: [String: (episode: CatalogEntry, progress: TitlePlaybackProgress)] = [:]
         for (targetID, playback) in db.playbackProgress where playback.hasPartialResume {
             guard watchedTargetIDs.contains(targetID),
@@ -1742,7 +1736,7 @@ struct PlaybillMyPlaybillProfileSection: View {
                     ?? tracked.trackedAt,
                 activityID: latest?.id,
                 repeatCount: PlaybillStore.seriesRepeatWatchCount(for: show.id),
-                newEpisodeCount: recentUnwatchedByShow[show.id] ?? 0
+                isNewEpisode: newEpisodeShowIDs.contains(show.id)
             ))
         }
 
@@ -1898,7 +1892,7 @@ private struct MyPlaybillItem: Identifiable {
     let lastActivityAt: Date
     let activityID: UUID?
     let repeatCount: Int
-    var newEpisodeCount: Int = 0
+    var isNewEpisode: Bool = false
     var id: String { entry.id }
 }
 

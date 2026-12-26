@@ -33,6 +33,26 @@ public enum PlaybillProgrammeBuilder {
         return local
     }
 
+    /// Shows whose Up next card should carry a NEW marker (one card per show).
+    /// Tab badges, section counts, and shelf markers all use this definition so
+    /// "N new" always equals the NEW cards visible in the programme.
+    public static func newEpisodeShowIDs(
+        continuingDays: Int = defaultContinuingDays,
+        relativeTo now: Date = Date()
+    ) -> Set<String> {
+        let payload = snapshot(continuingDays: continuingDays)
+        var ids = Set<String>()
+        for section in payload.sections {
+            for item in section.items where PlaybillShowProgress.isNewlyAired(
+                item.nextEpisode.episodeAirDate,
+                relativeTo: now
+            ) {
+                ids.insert(item.id)
+            }
+        }
+        return ids
+    }
+
     /// Mark the server programme cache dirty. Called on local Playbill changes,
     /// completed syncs, and account changes. The last payload stays visible
     /// while the next refresh runs (stale-while-revalidate).

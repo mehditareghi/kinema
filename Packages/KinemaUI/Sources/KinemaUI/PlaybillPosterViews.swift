@@ -1126,6 +1126,7 @@ struct PlaybillShowDetailView: View {
     @State private var isLoading = true
     @State private var watchedEpisodeIDs: Set<String> = []
     @State private var episodeWatchStats: [String: PlaybillEpisodeWatchStats] = [:]
+    @State private var expandedSeasons: Set<Int> = []
     /// Watch-date edits can change latest/repeat UI without changing the set of
     /// watched episode IDs. Keep an explicit revision so those rows still redraw.
     @State private var watchHistoryRevision = 0
@@ -1394,11 +1395,18 @@ struct PlaybillShowDetailView: View {
                             .foregroundStyle(KinemaTheme.brass)
                     }
                 }
+                let factLine = seriesFactLine
+                if !factLine.isEmpty {
+                    Text(factLine)
+                        .font(KinemaType.micro)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let overview = displayShow.overview, !overview.isEmpty {
                     Text(overview)
                         .font(KinemaType.metadata)
                         .foregroundStyle(KinemaTheme.secondaryText)
-                        .lineLimit(3)
+                        .lineLimit(4)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1523,29 +1531,39 @@ struct PlaybillShowDetailView: View {
         }
     }
 
+    private var seriesFactLine: String {
+        var parts: [String] = []
+        if !displayShow.genres.isEmpty {
+            parts.append(displayShow.genres.prefix(2).joined(separator: ", "))
+        }
+        if let status = displayShow.seriesStatus, !status.isEmpty {
+            parts.append(status)
+        }
+        let seasonCount = seasonRows.filter { $0.season.seasonNumber > 0 }.count
+        if seasonCount > 0 {
+            parts.append("\(seasonCount) season\(seasonCount == 1 ? "" : "s")")
+        }
+        if let total = displayShow.totalEpisodeCount, total > 0 {
+            parts.append("\(total) episodes")
+        }
+        if let runtime = displayShow.runtimeMinutes, runtime > 0 {
+            parts.append("\(runtime) min")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private var seasonsBlock: some View {
         if !isLoading, !seasonRows.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 KinemaSectionTitle("Episodes", systemImage: "list.number")
-                Text("Tap an episode to mark watched or open history.")
+                Text("Tap a season to expand it, then tap an episode to mark watched or open history.")
                     .font(KinemaType.metadata)
                     .foregroundStyle(KinemaTheme.secondaryText)
             }
 
             ForEach(seasonRows, id: \.season.seasonNumber) { row in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text((row.season.name ?? "Season \(row.season.seasonNumber)").uppercased())
-                        .font(KinemaType.microBold)
-                        .tracking(1.0)
-                        .foregroundStyle(KinemaTheme.brass)
-
-                    LazyVStack(spacing: 8) {
-                        ForEach(row.episodes, id: \.episodeNumber) { episode in
-                            episodeRow(season: row.season.seasonNumber, episode: episode)
-                        }
-                    }
-                }
+                seasonCard(row)
             }
         } else if !isLoading {
             Label(
@@ -1560,6 +1578,99 @@ struct PlaybillShowDetailView: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+            }
+        }
+    }
+
+    private func seasonCard(
+        _ row: (season: TMDBSeasonSummary, episodes: [TMDBEpisodeSummary])
+    ) -> some View {
+        let seasonNumber = row.season.seasonNumber
+        let isExpanded = expandedSeasons.contains(seasonNumber)
+        let watchedCount = row.episodes.filter { episode in
+            watchedEpisodeIDs.contains(
+                CatalogEntry.episodeID(
+                    showTmdbID: show.tmdbID,
+                    season: seasonNumber,
+                    episode: episode.episodeNumber
+                )
+            )
+        }.count
+        let totalCount = max(row.episodes.count, row.season.episodeCount)
+        let title: String = {
+            if seasonNumber == 0 { return "Specials" }
+            if let name = row.season.name, !name.isEmpty, name != "Season \(seasonNumber)" {
+                return name
+            }
+            return "Season \(seasonNumber)"
+        }()
+        let fraction = totalCount > 0 ? Double(watchedCount) / Double(totalCount) : 0
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    if isExpanded {
+                        expandedSeasons.remove(seasonNumber)
+                    } else {
+                        expandedSeasons.insert(seasonNumber)
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(KinemaTheme.brass)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 18)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                            .lineLimit(1)
+                        Text("\(watchedCount) of \(totalCount) watched · \(totalCount) episode\(totalCount == 1 ? "" : "s")")
+                            .font(KinemaType.micro)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    ProgressView(value: min(max(fraction, 0), 1))
+                        .progressViewStyle(.linear)
+                        .tint(KinemaTheme.accent)
+                        .frame(width: 64)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    isExpanded
+                        ? KinemaTheme.raisedBackground
+                        : KinemaTheme.cardBackground,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            isExpanded ? KinemaTheme.accent.opacity(0.32) : KinemaTheme.hairline.opacity(0.65),
+                            lineWidth: 0.7
+                        )
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(watchedCount) of \(totalCount) watched")
+            .accessibilityHint(isExpanded ? "Collapse season" : "Expand season")
+
+            if isExpanded {
+                LazyVStack(spacing: 8) {
+                    ForEach(row.episodes, id: \.episodeNumber) { episode in
+                        episodeRow(season: seasonNumber, episode: episode)
+                    }
+                }
+                .padding(.top, 10)
+                .padding(.leading, 12)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
@@ -1582,6 +1693,12 @@ struct PlaybillShowDetailView: View {
         let repeatCount = (watchStat?.watchCount ?? 0) > 1 ? (watchStat?.watchCount ?? 0) : 0
         let still = episode.stillPath ?? show.backdropPath ?? show.posterPath
         let usesStill = episode.stillPath != nil || show.backdropPath != nil
+        let hasPrimaryMeta: Bool = {
+            if case .upcoming = availability { return true }
+            if availability == .unscheduled { return true }
+            if watched { return latestWatchAt != nil }
+            return episode.airDate != nil
+        }()
 
         return Button {
             if watched {
@@ -1642,6 +1759,16 @@ struct PlaybillShowDetailView: View {
                                 .foregroundStyle(KinemaTheme.secondaryText)
                         } else if let airDate = episode.airDate {
                             Text(airDate, style: .date)
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                        }
+                        if let runtime = episode.runtimeMinutes, runtime > 0 {
+                            if hasPrimaryMeta {
+                                Text("·")
+                                    .font(KinemaType.micro)
+                                    .foregroundStyle(KinemaTheme.secondaryText.opacity(0.5))
+                            }
+                            Text("\(runtime) min")
                                 .font(KinemaType.micro)
                                 .foregroundStyle(KinemaTheme.secondaryText)
                         }
@@ -1822,6 +1949,14 @@ struct PlaybillShowDetailView: View {
         seasonRows = fetchedSeasons
         watchedEpisodeIDs = PlaybillShowProgress.watchedEpisodeIDs(for: show.id)
         episodeWatchStats = PlaybillStore.episodeWatchStats(for: displayShow)
+        if expandedSeasons.isEmpty {
+            let preferred = fetchedSummary?.nextEpisode?.seasonNumber
+                ?? fetchedSeasons.first(where: { $0.season.seasonNumber > 0 })?.season.seasonNumber
+                ?? fetchedSeasons.first?.season.seasonNumber
+            if let preferred {
+                expandedSeasons = [preferred]
+            }
+        }
         isLoading = false
     }
 

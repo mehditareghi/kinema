@@ -3040,10 +3040,24 @@ struct PlaybillAddSheet: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var connectivity = PlaybillConnectivity.shared
+    @State private var seriesDetails: CatalogEntry?
+    @State private var seasonSummaries: [TMDBSeasonSummary] = []
+    @State private var selectedSeasonNumber: Int?
+    @State private var seasonEpisodes: [Int: [TMDBEpisodeSummary]] = [:]
+    @State private var loadingSeasonNumbers: Set<Int> = []
+    @State private var isLoadingSeriesInfo = false
 
     private var isSeries: Bool { result.kind == .tvShow }
     private var titleState: PlaybillTitleState { PlaybillStore.titleState(for: result) }
     private var alreadyInPlaybill: Bool { titleState.isExisting }
+    private var displayPosterPath: String? { seriesDetails?.posterPath ?? result.posterPath }
+    private var displayTitle: String { seriesDetails?.title ?? result.title }
+    private var displayYear: Int? { seriesDetails?.year ?? result.year }
+    private var displayRating: Double? { seriesDetails?.voteAverage ?? result.voteAverage }
+    private var displayOverview: String? {
+        if let overview = seriesDetails?.overview, !overview.isEmpty { return overview }
+        return result.overview
+    }
 
     var body: some View {
         ZStack {
@@ -3052,7 +3066,7 @@ struct PlaybillAddSheet: View {
                 VStack(alignment: .leading, spacing: 28) {
                     HStack(alignment: .top, spacing: 12) {
                         PlaybillPosterThumb(
-                            path: result.posterPath,
+                            path: displayPosterPath,
                             kind: result.kind,
                             aspectOverride: PlaybillPosterLayout.posterAspect
                         )
@@ -3063,28 +3077,34 @@ struct PlaybillAddSheet: View {
                             Text(result.kind == .movie ? "Film" : "Series")
                                 .font(KinemaType.microStrong)
                                 .foregroundStyle(KinemaTheme.secondaryText)
-                            Text(result.title)
+                            Text(displayTitle)
                                 .font(KinemaType.labelStrong)
                                 .foregroundStyle(KinemaTheme.paper)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if result.year != nil || (result.voteAverage ?? 0) > 0 {
+                            if displayYear != nil || (displayRating ?? 0) > 0 {
                                 HStack(spacing: 4) {
-                                    if let year = result.year {
+                                    if let year = displayYear {
                                         Text(String(year))
                                             .foregroundStyle(KinemaTheme.secondaryText)
                                     }
-                                    if let rating = result.voteAverage, rating > 0 {
+                                    if let rating = displayRating, rating > 0 {
                                         Text(String(format: "★ %.1f", rating))
                                             .foregroundStyle(KinemaTheme.brass)
                                     }
                                 }
                                 .font(KinemaType.micro)
                             }
-                            if let overview = result.overview, !overview.isEmpty {
+                            if let genres = seriesDetails?.genres, !genres.isEmpty {
+                                Text(genres.prefix(3).joined(separator: " · "))
+                                    .font(KinemaType.micro)
+                                    .foregroundStyle(KinemaTheme.brass.opacity(0.85))
+                                    .lineLimit(2)
+                            }
+                            if let overview = displayOverview, !overview.isEmpty {
                                 Text(overview)
                                     .font(KinemaType.metadata)
                                     .foregroundStyle(KinemaTheme.secondaryText)
-                                    .lineLimit(3)
+                                    .lineLimit(5)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3113,6 +3133,10 @@ struct PlaybillAddSheet: View {
                         Text("Track this series to see the next episode, catch up on what you missed, and follow your progress.")
                             .font(KinemaType.metadata)
                             .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+
+                    if isSeries {
+                        seriesInfoBlocks
                     }
 
                     if let errorMessage {
@@ -3181,6 +3205,268 @@ struct PlaybillAddSheet: View {
                 Button(KinemaCopy.cancel) { dismiss() }
             }
         }
+        .task(id: result.id) {
+            if isSeries {
+                await loadSeriesInfo()
+            }
+        }
+    }
+
+    private struct PlaybillSeriesFact: Identifiable {
+        let label: String
+        let value: String
+        var id: String { label }
+    }
+
+    private var seriesFacts: [PlaybillSeriesFact] {
+        var facts: [PlaybillSeriesFact] = []
+        if let status = seriesDetails?.seriesStatus, !status.isEmpty {
+            facts.append(PlaybillSeriesFact(label: "Status", value: status))
+        }
+        let seasonCount = seasonSummaries.filter { $0.seasonNumber > 0 }.count
+        if seasonCount > 0 {
+            facts.append(PlaybillSeriesFact(label: "Seasons", value: "\(seasonCount)"))
+        }
+        if let total = seriesDetails?.totalEpisodeCount, total > 0 {
+            facts.append(PlaybillSeriesFact(label: "Episodes", value: "\(total)"))
+        }
+        if let runtime = seriesDetails?.runtimeMinutes, runtime > 0 {
+            facts.append(PlaybillSeriesFact(label: "Episode length", value: "\(runtime) min"))
+        }
+        if let next = seriesDetails?.nextEpisodeAirDate {
+            facts.append(
+                PlaybillSeriesFact(
+                    label: "Next episode",
+                    value: next.formatted(date: .abbreviated, time: .omitted)
+                )
+            )
+        }
+        if let last = seriesDetails?.lastEpisodeAirDate {
+            facts.append(
+                PlaybillSeriesFact(
+                    label: "Last aired",
+                    value: last.formatted(date: .abbreviated, time: .omitted)
+                )
+            )
+        }
+        return facts
+    }
+
+    @ViewBuilder
+    private var seriesInfoBlocks: some View {
+        if isLoadingSeriesInfo && seriesDetails == nil && seasonSummaries.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Loading series details…")
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            if !seriesFacts.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    KinemaSectionTitle("About this series", systemImage: "info.circle")
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
+                        alignment: .leading,
+                        spacing: 8
+                    ) {
+                        ForEach(seriesFacts) { fact in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(fact.label.uppercased())
+                                    .font(KinemaType.microBold)
+                                    .foregroundStyle(KinemaTheme.secondaryText)
+                                Text(fact.value)
+                                    .font(KinemaType.metadataStrong)
+                                    .foregroundStyle(KinemaTheme.paper)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(KinemaTheme.hairline.opacity(0.5), lineWidth: 0.6)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !seasonSummaries.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    KinemaSectionTitle("Seasons", systemImage: "rectangle.stack")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(seasonSummaries, id: \.seasonNumber) { season in
+                                let isSelected = selectedSeasonNumber == season.seasonNumber
+                                Button {
+                                    selectSeason(season.seasonNumber)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text(seasonChipTitle(season))
+                                            .font(KinemaType.metadataStrong)
+                                        Text("\(season.episodeCount)")
+                                            .font(KinemaType.micro)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(
+                                                (isSelected ? KinemaTheme.accent : KinemaTheme.secondaryText).opacity(0.18),
+                                                in: Capsule()
+                                            )
+                                    }
+                                    .foregroundStyle(isSelected ? KinemaTheme.paper : KinemaTheme.secondaryText)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        isSelected ? KinemaTheme.accent.opacity(0.22) : KinemaTheme.cardBackground,
+                                        in: Capsule()
+                                    )
+                                    .overlay {
+                                        Capsule()
+                                            .strokeBorder(
+                                                isSelected ? KinemaTheme.accent.opacity(0.65) : KinemaTheme.hairline.opacity(0.55),
+                                                lineWidth: 0.7
+                                            )
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if let seasonNumber = selectedSeasonNumber {
+                        if loadingSeasonNumbers.contains(seasonNumber), seasonEpisodes[seasonNumber] == nil {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.mini)
+                                Text("Loading episodes…")
+                                    .font(KinemaType.metadata)
+                                    .foregroundStyle(KinemaTheme.secondaryText)
+                            }
+                            .padding(.vertical, 6)
+                        } else if let episodes = seasonEpisodes[seasonNumber] {
+                            if episodes.isEmpty {
+                                Text("No episodes listed for this season.")
+                                    .font(KinemaType.metadata)
+                                    .foregroundStyle(KinemaTheme.secondaryText)
+                                    .padding(.vertical, 6)
+                            } else {
+                                LazyVStack(spacing: 6) {
+                                    ForEach(episodes, id: \.episodeNumber) { episode in
+                                        seriesEpisodePreviewRow(season: seasonNumber, episode: episode)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func seriesEpisodePreviewRow(
+        season: Int,
+        episode: TMDBEpisodeSummary
+    ) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let still = episode.stillPath {
+                PlaybillPosterThumb(
+                    path: still,
+                    kind: .episode,
+                    aspectOverride: 16 / 9
+                )
+                .frame(width: 68, height: 38)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(String(format: "S%02dE%02d", season, episode.episodeNumber))
+                        .font(KinemaType.microStrong)
+                        .foregroundStyle(KinemaTheme.secondaryText)
+                    if let rating = episode.voteAverage, rating > 0 {
+                        Text(String(format: "★ %.1f", rating))
+                            .font(KinemaType.microStrong)
+                            .foregroundStyle(KinemaTheme.brass)
+                    }
+                }
+                Text(episode.name)
+                    .font(KinemaType.label)
+                    .foregroundStyle(KinemaTheme.paper)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    if let airDate = episode.airDate {
+                        Text(airDate.formatted(date: .abbreviated, time: .omitted))
+                        if airDate > Date() {
+                            Text("· Upcoming")
+                                .foregroundStyle(KinemaTheme.brass)
+                        }
+                    }
+                    if let runtime = episode.runtimeMinutes, runtime > 0 {
+                        if episode.airDate != nil { Text("·") }
+                        Text("\(runtime) min")
+                    }
+                }
+                .font(KinemaType.micro)
+                .foregroundStyle(KinemaTheme.secondaryText)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(KinemaTheme.cardBackground.opacity(0.72), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(KinemaTheme.hairline.opacity(0.45), lineWidth: 0.6)
+        }
+    }
+
+    private func seasonChipTitle(_ season: TMDBSeasonSummary) -> String {
+        season.seasonNumber == 0 ? "Specials" : "Season \(season.seasonNumber)"
+    }
+
+    private func selectSeason(_ seasonNumber: Int) {
+        guard selectedSeasonNumber != seasonNumber else { return }
+        selectedSeasonNumber = seasonNumber
+        Task { await loadSeasonEpisodes(seasonNumber) }
+    }
+
+    private func loadSeriesInfo() async {
+        guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else { return }
+        if seriesDetails == nil {
+            seriesDetails = PlaybillStore.entry(for: result.id)
+        }
+        isLoadingSeriesInfo = true
+        let loadedDetails = try? await TMDBClient.fetchTVShow(id: result.tmdbID)
+        let loadedSeasons = (try? await TMDBClient.fetchSeasonSummaries(showID: result.tmdbID)) ?? []
+        isLoadingSeriesInfo = false
+        if let loadedDetails {
+            seriesDetails = loadedDetails
+        }
+        if !loadedSeasons.isEmpty {
+            seasonSummaries = loadedSeasons
+        }
+        if selectedSeasonNumber == nil {
+            selectedSeasonNumber = seasonSummaries.first(where: { $0.seasonNumber > 0 })?.seasonNumber
+                ?? seasonSummaries.first?.seasonNumber
+        }
+        if let season = selectedSeasonNumber {
+            await loadSeasonEpisodes(season)
+        }
+    }
+
+    private func loadSeasonEpisodes(_ seasonNumber: Int) async {
+        guard seasonEpisodes[seasonNumber] == nil, !loadingSeasonNumbers.contains(seasonNumber) else {
+            return
+        }
+        loadingSeasonNumbers.insert(seasonNumber)
+        let loaded = (try? await TMDBClient.fetchSeasonEpisodes(
+            showID: result.tmdbID,
+            season: seasonNumber
+        )) ?? []
+        loadingSeasonNumbers.remove(seasonNumber)
+        seasonEpisodes[seasonNumber] = loaded
     }
 
     private var existingStateBlock: some View {

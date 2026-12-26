@@ -13,6 +13,8 @@ public enum KinemaEvent: Sendable {
     case osdMessage(String)
     case watchProgressUpdated
     case playbillUpdated
+    /// Discover dismiss / more-like-this / rating changed on the server.
+    case discoverFeedbackChanged
     /// Local Playbill mutations finished pushing to Kinema.
     case playbillSynced
     case playbillMatchPromptRequested

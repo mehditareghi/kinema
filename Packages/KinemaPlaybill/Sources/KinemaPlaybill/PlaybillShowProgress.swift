@@ -12,6 +12,46 @@ public enum PlaybillShowProgress {
     private static let trackedMetadataStaleInterval: TimeInterval = 6 * 60 * 60
     private static var isReconcilingTrackedShows = false
 
+    public static let newEpisodeWindowDays = 7
+
+    /// True when an episode aired within the recent "new episode" window.
+    public static func isNewlyAired(_ airDate: Date?, relativeTo now: Date = Date()) -> Bool {
+        guard let airDate else { return false }
+        let calendar = Calendar.current
+        let airDay = calendar.startOfDay(for: airDate)
+        let today = calendar.startOfDay(for: now)
+        guard airDay <= today,
+              let cutoff = calendar.date(byAdding: .day, value: -(newEpisodeWindowDays - 1), to: today)
+        else { return false }
+        return airDay >= cutoff
+    }
+
+    /// Count aired-but-unwatched episodes from the local snapshot inside the new window.
+    public static func recentUnwatchedEpisodeCount(
+        for showTargetID: String,
+        relativeTo now: Date = Date()
+    ) -> Int {
+        guard let show = PlaybillStore.entry(for: showTargetID), show.kind == .tvShow,
+              let snapshot = PlaybillStore.showMetadataSnapshot(for: show.id)
+        else { return 0 }
+        let watched = watchedEpisodeIDs(for: showTargetID)
+        var count = 0
+        for season in snapshot.seasons where season.seasonNumber > 0 {
+            for episode in season.episodes {
+                guard let airDate = episode.airDate,
+                      isNewlyAired(airDate, relativeTo: now)
+                else { continue }
+                let episodeID = CatalogEntry.episodeID(
+                    showTmdbID: show.tmdbID,
+                    season: season.seasonNumber,
+                    episode: episode.episodeNumber
+                )
+                if !watched.contains(episodeID) { count += 1 }
+            }
+        }
+        return count
+    }
+
     public static func invalidateWatchedEpisodeCache() {
         watchedEpisodeIDsByShowCache = nil
     }

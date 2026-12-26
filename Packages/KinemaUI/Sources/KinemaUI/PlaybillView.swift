@@ -113,6 +113,7 @@ public struct PlaybillView: View {
     @State private var configured = PlaybillPreferencesStore.isConfigured
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var pendingIdentificationCount = 0
+    @State private var newEpisodeCount = 0
     @State private var syncErrorMessage: String?
     @State private var syncPendingCount = 0
     @State private var syncSignedIn = false
@@ -151,8 +152,9 @@ public struct PlaybillView: View {
             refreshOfflineStatus()
             statusToken = EventBus.shared.subscribe { event in
                 switch event {
-                case .playbillUpdated:
+                case .playbillUpdated, .watchProgressUpdated:
                     refreshOfflineStatus()
+                    refreshNewEpisodeCount()
                 case .openPlaybillAir:
                     withAnimation(.easeInOut(duration: 0.18)) { section = .air }
                 default:
@@ -216,6 +218,20 @@ public struct PlaybillView: View {
         syncSignedIn = KinemaAuthStore.isSignedIn
         syncErrorMessage = KinemaPlaybillSync.lastError
         syncPendingCount = KinemaPlaybillSync.pendingChangeCount
+        refreshNewEpisodeCount()
+    }
+
+    private func refreshNewEpisodeCount() {
+        let activeShows = PlaybillStore.trackedShows().filter {
+            $0.status == .watching || $0.status == .waiting
+        }
+        newEpisodeCount = activeShows.reduce(0) { total, tracked in
+            total + PlaybillShowProgress.recentUnwatchedEpisodeCount(for: tracked.targetID)
+        }
+    }
+
+    private func sectionNewBadgeCount(_ item: PlaybillSection) -> Int {
+        (item == .timeline || item == .diary) ? newEpisodeCount : 0
     }
 
     private var syncNeedsAttention: Bool {
@@ -369,8 +385,20 @@ public struct PlaybillView: View {
                     withAnimation(.easeInOut(duration: 0.18)) { section = item }
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 15, weight: section == item ? .semibold : .regular))
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 15, weight: section == item ? .semibold : .regular))
+                            let badgeCount = sectionNewBadgeCount(item)
+                            if badgeCount > 0 {
+                                Text("\(badgeCount)")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(KinemaTheme.accent, in: Capsule())
+                                    .offset(x: 10, y: -6)
+                            }
+                        }
                         Text(item.shortTitle)
                             .font(.system(size: 10, weight: section == item ? .semibold : .medium))
                             .lineLimit(1)
@@ -401,11 +429,22 @@ public struct PlaybillView: View {
                         withAnimation(.easeInOut(duration: 0.18)) { section = item }
                     } label: {
                         VStack(spacing: 8) {
-                            Label(item.title, systemImage: item.icon)
-                                .font(section == item ? KinemaType.labelStrong : KinemaType.label)
-                                .foregroundStyle(section == item ? KinemaTheme.paper : KinemaTheme.secondaryText)
-                                .padding(.horizontal, 12)
-                                .frame(height: 38)
+                            HStack(spacing: 6) {
+                                Label(item.title, systemImage: item.icon)
+                                    .font(section == item ? KinemaType.labelStrong : KinemaType.label)
+                                    .foregroundStyle(section == item ? KinemaTheme.paper : KinemaTheme.secondaryText)
+                                let badgeCount = sectionNewBadgeCount(item)
+                                if badgeCount > 0 {
+                                    Text("\(badgeCount) new")
+                                        .font(KinemaType.microBold)
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(KinemaTheme.accent, in: Capsule())
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 38)
                             Rectangle()
                                 .fill(section == item ? accent : Color.clear)
                                 .frame(height: 2)
@@ -492,6 +531,8 @@ struct PlaybillTimelineTab: View {
     @State private var sections: [PlaybillProgrammeSection] = []
     @State private var historyDays: [PlaybillTimelineSection] = []
     @State private var isLoading = true
+    @State private var usedOfflineFallback = false
+    @State private var connectivity = PlaybillConnectivity.shared
     @State private var continuingDays = PlaybillProgrammeBuilder.defaultContinuingDays
     @State private var playbillToken: UUID?
     @State private var feedSyncTask: Task<Void, Never>?
@@ -506,8 +547,15 @@ struct PlaybillTimelineTab: View {
                 if isLoading && sections.isEmpty && historyDays.isEmpty {
                     loadingProgramme
                 } else if isEmpty {
-                    emptyTimeline
+                    if !connectivity.isOnline || usedOfflineFallback {
+                        timelineNotice
+                    } else {
+                        emptyTimeline
+                    }
                 } else {
+                    if !connectivity.isOnline || usedOfflineFallback {
+                        timelineNotice
+                    }
                     if !sections.allSatisfy(\.items.isEmpty) {
                         PlaybillProgrammeTimeline(
                             sections: sections,
@@ -533,6 +581,7 @@ struct PlaybillTimelineTab: View {
         }
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .refreshable { await loadProgramme(forceNetwork: true) }
         .task { await loadProgramme(forceNetwork: true) }
         .onAppear {
             playbillToken = EventBus.shared.subscribe { event in
@@ -565,6 +614,24 @@ struct PlaybillTimelineTab: View {
                 .foregroundStyle(KinemaTheme.secondaryText)
         }
         .frame(maxWidth: .infinity, minHeight: 180)
+    }
+
+    private var timelineNotice: some View {
+        Label(
+            !connectivity.isOnline
+                ? "Offline · Showing saved Up next rows. Pull to refresh when you’re back online."
+                : "Couldn’t refresh Up next. Showing saved rows · Pull to refresh.",
+            systemImage: !connectivity.isOnline ? "wifi.slash" : "exclamationmark.arrow.triangle.2.circlepath"
+        )
+        .font(KinemaType.metadata)
+        .foregroundStyle(KinemaTheme.secondaryText)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KinemaTheme.brass.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(KinemaTheme.brass.opacity(0.24), lineWidth: 0.6)
+        }
     }
 
     private var emptyTimeline: some View {
@@ -600,8 +667,9 @@ struct PlaybillTimelineTab: View {
                 }
             }
         }
-        let (payload, _) = await PlaybillProgrammeBuilder.load(forceNetwork: forceNetwork)
+        let (payload, source) = await PlaybillProgrammeBuilder.load(forceNetwork: forceNetwork)
         guard !Task.isCancelled else { return }
+        usedOfflineFallback = source == .cache && connectivity.isOnline && KinemaAuthStore.isSignedIn
         continuingDays = payload.continuingDays
         let next = payload.sections
         let sameIDs = sections.map(\.id) == next.map(\.id)
@@ -655,6 +723,7 @@ struct PlaybillListsSection: View {
     var horizontalSizeClass: UserInterfaceSizeClass?
     @State private var lists: [PlaybillList] = []
     @State private var watchLaterEntries: [PlaybillListEntry] = []
+    @State private var rankedWatchLaterIDs: [String] = []
     @State private var refreshID = UUID()
     @State private var playbillToken: UUID?
     @State private var showCreateList = false
@@ -706,10 +775,17 @@ struct PlaybillListsSection: View {
             }
         }
         .id(refreshID)
+        .task { await loadTasteRanking() }
         .onAppear {
             reload()
             playbillToken = EventBus.shared.subscribe { event in
-                if case .playbillUpdated = event { reload() }
+                switch event {
+                case .playbillUpdated, .discoverFeedbackChanged:
+                    reload()
+                    Task { await loadTasteRanking() }
+                default:
+                    break
+                }
             }
         }
         .onDisappear {
@@ -759,17 +835,17 @@ struct PlaybillListsSection: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text("Your decision queue, ordered by what you added most recently.")
+            Text("Your decision queue, ranked by your Playbill taste when available.")
                 .font(KinemaType.metadata)
                 .foregroundStyle(KinemaTheme.secondaryText)
 
             VStack(spacing: 0) {
-                ForEach(Array(watchLaterEntries.prefix(5))) { item in
+                ForEach(Array(orderedWatchLaterEntries.prefix(5))) { item in
                     NavigationLink(value: route(for: item.entry)) {
                         PlaybillQueueRow(entry: item.entry, addedAt: item.item.addedAt)
                     }
                     .buttonStyle(.plain)
-                    if item.id != watchLaterEntries.prefix(5).last?.id {
+                    if item.id != orderedWatchLaterEntries.prefix(5).last?.id {
                         Divider().padding(.leading, 84).overlay(KinemaTheme.hairline.opacity(0.4))
                     }
                 }
@@ -780,6 +856,28 @@ struct PlaybillListsSection: View {
                     .strokeBorder(KinemaTheme.hairline.opacity(0.62), lineWidth: 0.6)
             }
         }
+    }
+
+    private var orderedWatchLaterEntries: [PlaybillListEntry] {
+        guard !rankedWatchLaterIDs.isEmpty else { return watchLaterEntries }
+        let rank = Dictionary(
+            rankedWatchLaterIDs.enumerated().map { ($0.element, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return watchLaterEntries.sorted { lhs, rhs in
+            let lhsRank = rank[lhs.entry.id] ?? Int.max
+            let rhsRank = rank[rhs.entry.id] ?? Int.max
+            if lhsRank != rhsRank { return lhsRank < rhsRank }
+            return lhs.item.addedAt > rhs.item.addedAt
+        }
+    }
+
+    private func loadTasteRanking() async {
+        guard PlaybillPreferencesStore.isConfigured else { return }
+        guard let sections = try? await TMDBClient.personalizedDiscover(limit: 20),
+              let section = sections.first(where: { $0.id == "watchlistForYou" })
+        else { return }
+        rankedWatchLaterIDs = section.items.map(\.id)
     }
 
     private var emptyLists: some View {
@@ -927,6 +1025,7 @@ struct PlaybillListDetailView: View {
     @State private var entries: [PlaybillListEntry] = []
     @State private var filter: PlaybillListFilter = .all
     @State private var sort: PlaybillListSort = .recentlyAdded
+    @State private var tasteRanking: [String] = []
     @State private var showRename = false
     @State private var renamedListName = ""
 
@@ -1001,6 +1100,7 @@ struct PlaybillListDetailView: View {
             }
         }
         .onAppear { reload() }
+        .task { await loadTasteRanking() }
         .sheet(isPresented: $showRename) {
             NavigationStack {
                 Form {
@@ -1037,9 +1137,35 @@ struct PlaybillListDetailView: View {
             }
         }
         switch sort {
+        case .forYou:
+            let rank = Dictionary(
+                tasteRanking.enumerated().map { ($0.element, $0.offset) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return filtered.sorted { lhs, rhs in
+                let lhsRank = rank[lhs.entry.id] ?? Int.max
+                let rhsRank = rank[rhs.entry.id] ?? Int.max
+                if lhsRank != rhsRank { return lhsRank < rhsRank }
+                return lhs.item.addedAt > rhs.item.addedAt
+            }
         case .recentlyAdded: return filtered.sorted { $0.item.addedAt > $1.item.addedAt }
         case .title: return filtered.sorted { $0.entry.title.localizedStandardCompare($1.entry.title) == .orderedAscending }
         case .year: return filtered.sorted { ($0.entry.year ?? 0) > ($1.entry.year ?? 0) }
+        }
+    }
+
+    private var availableSorts: [PlaybillListSort] {
+        PlaybillListSort.allCases.filter { $0 != .forYou || list.systemKind == .watchlist }
+    }
+
+    private func loadTasteRanking() async {
+        guard list.systemKind == .watchlist, PlaybillPreferencesStore.isConfigured else { return }
+        guard let sections = try? await TMDBClient.personalizedDiscover(limit: 20),
+              let section = sections.first(where: { $0.id == "watchlistForYou" })
+        else { return }
+        tasteRanking = section.items.map(\.id)
+        if sort == .recentlyAdded {
+            sort = .forYou
         }
     }
 
@@ -1051,7 +1177,7 @@ struct PlaybillListDetailView: View {
                     .foregroundStyle(KinemaTheme.secondaryText)
                 Spacer()
                 Menu {
-                    ForEach(PlaybillListSort.allCases) { option in
+                    ForEach(availableSorts) { option in
                         Button {
                             sort = option
                         } label: {
@@ -1094,12 +1220,14 @@ private enum PlaybillListFilter: String, CaseIterable, Identifiable {
 }
 
 private enum PlaybillListSort: String, CaseIterable, Identifiable {
+    case forYou
     case recentlyAdded
     case title
     case year
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .forYou: return "For you"
         case .recentlyAdded: return "Recently added"
         case .title: return "Title"
         case .year: return "Release year"
@@ -1107,6 +1235,7 @@ private enum PlaybillListSort: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
+        case .forYou: return "sparkles"
         case .recentlyAdded: return "clock"
         case .title: return "textformat"
         case .year: return "calendar"
@@ -1391,6 +1520,14 @@ struct PlaybillMyPlaybillProfileSection: View {
                             .font(KinemaType.labelStrong)
                             .foregroundStyle(KinemaTheme.paper)
                             .lineLimit(1)
+                        if item.newEpisodeCount > 0 {
+                            Text(item.newEpisodeCount > 1 ? "\(item.newEpisodeCount) NEW" : "NEW")
+                                .font(KinemaType.microBold)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(KinemaTheme.accent, in: Capsule())
+                        }
                         if item.repeatCount > 1 {
                             PlaybillRepeatBadge(count: item.repeatCount, scale: .chip)
                         }
@@ -1534,7 +1671,8 @@ struct PlaybillMyPlaybillProfileSection: View {
                     ?? latest?.watchedAt
                     ?? tracked.trackedAt,
                 activityID: latest?.id,
-                repeatCount: PlaybillStore.seriesRepeatWatchCount(for: show.id)
+                repeatCount: PlaybillStore.seriesRepeatWatchCount(for: show.id),
+                newEpisodeCount: PlaybillShowProgress.recentUnwatchedEpisodeCount(for: show.id)
             ))
         }
 
@@ -1690,6 +1828,7 @@ private struct MyPlaybillItem: Identifiable {
     let lastActivityAt: Date
     let activityID: UUID?
     let repeatCount: Int
+    var newEpisodeCount: Int = 0
     var id: String { entry.id }
 }
 
@@ -2206,6 +2345,7 @@ struct PlaybillDiscoverTab: View {
     @State private var results: [PlaybillSearchResult] = []
     @State private var chartSections: [PlaybillDiscoverSection] = []
     @State private var personalizedSections: [PlaybillDiscoverSection] = []
+    @State private var dismissedIDs: Set<String> = []
     @State private var isSearching = false
     @State private var isLoadingCharts = false
     @State private var isLoadingPersonalized = false
@@ -2269,12 +2409,20 @@ struct PlaybillDiscoverTab: View {
             #endif
         }
         .task { await loadDiscoverRails() }
+        .refreshable { await loadDiscoverRails() }
         .onAppear {
             playbillToken = EventBus.shared.subscribe { event in
                 switch event {
                 case .playbillUpdated, .watchProgressUpdated:
                     Task { @MainActor in
                         invalidateLibraryState()
+                        if !isQueryActive {
+                            await loadPersonalized()
+                        }
+                    }
+                case .discoverFeedbackChanged:
+                    Task { @MainActor in
+                        await loadFeedback()
                         if !isQueryActive {
                             await loadPersonalized()
                         }
@@ -2387,12 +2535,25 @@ struct PlaybillDiscoverTab: View {
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
         }
 
-        ForEach(personalizedSections.filter { !$0.items.isEmpty }) { section in
+        ForEach(filteredSections(personalizedSections)) { section in
             discoverRail(section)
         }
 
-        ForEach(chartSections.filter { !$0.items.isEmpty }) { section in
+        ForEach(filteredSections(chartSections)) { section in
             discoverRail(section)
+        }
+    }
+
+    private func filteredSections(_ sections: [PlaybillDiscoverSection]) -> [PlaybillDiscoverSection] {
+        sections.compactMap { section in
+            let items = section.items.filter { !dismissedIDs.contains($0.id) }
+            guard !items.isEmpty else { return nil }
+            return PlaybillDiscoverSection(
+                id: section.id,
+                title: section.title,
+                subtitle: section.subtitle,
+                items: items
+            )
         }
     }
 
@@ -2421,21 +2582,83 @@ struct PlaybillDiscoverTab: View {
 
     private func discoverPosterCard(_ result: PlaybillSearchResult) -> some View {
         let state = PlaybillStore.titleState(for: result)
-        return Group {
-            if state.isExisting {
-                NavigationLink(value: route(for: result)) {
-                    discoverPosterLabel(result, state: state)
+        return ZStack(alignment: .topLeading) {
+            Group {
+                if state.isExisting {
+                    NavigationLink(value: route(for: result)) {
+                        discoverPosterLabel(result, state: state)
+                    }
+                    .buttonStyle(PlaybillCardPressStyle())
+                } else {
+                    Button {
+                        selectedResult = result
+                        watchedAt = Date()
+                    } label: {
+                        discoverPosterLabel(result, state: state)
+                    }
+                    .buttonStyle(PlaybillCardPressStyle())
                 }
-                .buttonStyle(PlaybillCardPressStyle())
-            } else {
-                Button {
-                    selectedResult = result
-                    watchedAt = Date()
-                } label: {
-                    discoverPosterLabel(result, state: state)
-                }
-                .buttonStyle(PlaybillCardPressStyle())
             }
+
+            Menu {
+                Button(role: .destructive) {
+                    dismissResult(result)
+                } label: {
+                    Label("Not interested", systemImage: "eye.slash")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                    .padding(4)
+                    .background(.black.opacity(0.42), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(5)
+            .accessibilityLabel("Options for \(result.title)")
+        }
+        .frame(width: 96, alignment: .topLeading)
+        .contextMenu {
+            Button(role: .destructive) {
+                dismissResult(result)
+            } label: {
+                Label("Not interested", systemImage: "eye.slash")
+            }
+        }
+    }
+
+    private func dismissResult(_ result: PlaybillSearchResult) {
+        guard !dismissedIDs.contains(result.id) else { return }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            _ = dismissedIDs.insert(result.id)
+        }
+        Task { @MainActor in
+            do {
+                _ = try await TMDBClient.updateDiscoverFeedback(
+                    targetID: result.id,
+                    tmdbID: result.tmdbID,
+                    kind: result.kind,
+                    title: result.title,
+                    update: .notInterested(true)
+                )
+                errorMessage = nil
+                await loadFeedback()
+                await loadPersonalized()
+            } catch {
+                dismissedIDs.remove(result.id)
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadFeedback() async {
+        guard connectivity.isOnline, PlaybillPreferencesStore.isConfigured else { return }
+        do {
+            let items = try await TMDBClient.discoverFeedback()
+            guard !Task.isCancelled else { return }
+            dismissedIDs = Set(items.filter(\.notInterested).map(\.targetID))
+        } catch {
+            // Discover rails still render if feedback can't be fetched.
         }
     }
 
@@ -2564,7 +2787,8 @@ struct PlaybillDiscoverTab: View {
         }
         async let chartsTask: Void = loadCharts()
         async let personalizedTask: Void = loadPersonalized()
-        _ = await (chartsTask, personalizedTask)
+        async let feedbackTask: Void = loadFeedback()
+        _ = await (chartsTask, personalizedTask, feedbackTask)
     }
 
     private func loadCharts() async {

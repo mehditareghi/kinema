@@ -55,6 +55,17 @@ struct PlaybillProgrammeTimeline: View {
                 HStack(alignment: .firstTextBaseline) {
                     KinemaSectionTitle(section.title, systemImage: icon(for: section.id))
                     Spacer(minLength: 8)
+                    let newerCount = section.items.filter {
+                        PlaybillShowProgress.isNewlyAired($0.nextEpisode.episodeAirDate)
+                    }.count
+                    if newerCount > 0 {
+                        Text("\(newerCount) new")
+                            .font(KinemaType.microBold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(KinemaTheme.accent, in: Capsule())
+                    }
                     Text("\(section.items.count)")
                         .font(KinemaType.metadataStrong)
                         .foregroundStyle(KinemaTheme.brass)
@@ -153,6 +164,14 @@ struct PlaybillUpNextShowCard: View {
                             .lineLimit(1)
 
                         HStack(spacing: 6) {
+                            if PlaybillShowProgress.isNewlyAired(episode.episodeAirDate) {
+                                Text("NEW")
+                                    .font(KinemaType.microBold)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(KinemaTheme.accent, in: Capsule())
+                            }
                             if let name = episode.subtitle, !name.isEmpty, name != episodeCode {
                                 Text(name)
                                     .font(KinemaType.micro)
@@ -456,10 +475,20 @@ struct PlaybillShowFeedCard: View {
                 }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("UP NEXT")
-                    .font(KinemaType.eyebrow)
-                    .tracking(1.4)
-                    .foregroundStyle(KinemaTheme.brass)
+                HStack(spacing: 6) {
+                    Text("UP NEXT")
+                        .font(KinemaType.eyebrow)
+                        .tracking(1.4)
+                        .foregroundStyle(KinemaTheme.brass)
+                    if PlaybillShowProgress.isNewlyAired(episode.episodeAirDate) {
+                        Text("NEW")
+                            .font(KinemaType.microBold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(KinemaTheme.accent, in: Capsule())
+                    }
+                }
                 Text(episodeCode(episode))
                     .font(KinemaType.labelStrong)
                     .foregroundStyle(KinemaTheme.paper)
@@ -687,6 +716,8 @@ struct PlaybillTimelineSimpleRow: View {
 struct PlaybillOnTheAirTab: View {
     @State private var days: [PlaybillScheduleDay] = []
     @State private var isWarming = false
+    @State private var usedCacheFallback = false
+    @State private var connectivity = PlaybillConnectivity.shared
     @State private var playbillToken: UUID?
     @State private var syncTask: Task<Void, Never>?
 
@@ -706,6 +737,10 @@ struct PlaybillOnTheAirTab: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 header
 
+                if !connectivity.isOnline || usedCacheFallback {
+                    airNotice
+                }
+
                 if isWarming && upcomingDays.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -715,11 +750,9 @@ struct PlaybillOnTheAirTab: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 160, alignment: .leading)
                 } else if upcomingDays.isEmpty {
-                    emptyCard(
-                        isWarming
-                            ? "Refreshing episode dates…"
-                            : "Nothing scheduled ahead. When a new episode drops, it’ll show up in Up next."
-                    )
+                    if connectivity.isOnline && !usedCacheFallback {
+                        emptyCard("Nothing scheduled ahead. When a new episode drops, it’ll show up in Up next.")
+                    }
                 } else {
                     ForEach(upcomingDays) { day in
                         daySection(day)
@@ -733,6 +766,7 @@ struct PlaybillOnTheAirTab: View {
         .scrollContentBackground(.hidden)
         .scrollIndicators(.automatic)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .refreshable { await refresh(forceNetwork: true) }
         .task { await refresh(forceNetwork: true) }
         .onAppear {
             playbillToken = EventBus.shared.subscribe { event in
@@ -782,6 +816,24 @@ struct PlaybillOnTheAirTab: View {
         }
     }
 
+    private var airNotice: some View {
+        Label(
+            !connectivity.isOnline
+                ? "Offline · Showing saved air dates. Pull to refresh when you’re back online."
+                : "Couldn’t refresh air dates. Showing saved schedule · Pull to refresh.",
+            systemImage: !connectivity.isOnline ? "wifi.slash" : "exclamationmark.arrow.triangle.2.circlepath"
+        )
+        .font(KinemaType.metadata)
+        .foregroundStyle(KinemaTheme.secondaryText)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KinemaTheme.brass.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(KinemaTheme.brass.opacity(0.24), lineWidth: 0.6)
+        }
+    }
+
     private func emptyCard(_ message: String) -> some View {
         Text(message)
             .font(KinemaType.metadata)
@@ -801,7 +853,7 @@ struct PlaybillOnTheAirTab: View {
             days = PlaybillScheduleBuilder.localizeTitles(cached.days)
         }
         isWarming = days.isEmpty
-        let (loaded, _) = await PlaybillScheduleBuilder.load(
+        let (loaded, source) = await PlaybillScheduleBuilder.load(
             horizonDays: 30,
             lookbackDays: 0,
             forceNetwork: forceNetwork
@@ -810,6 +862,7 @@ struct PlaybillOnTheAirTab: View {
             isWarming = false
             return
         }
+        usedCacheFallback = source == .cache && connectivity.isOnline && KinemaAuthStore.isSignedIn
         if loaded.map(\.id) != days.map(\.id) {
             days = loaded
         } else {

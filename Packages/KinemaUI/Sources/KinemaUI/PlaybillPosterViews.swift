@@ -296,6 +296,328 @@ enum PlaybillPosterLayout {
     }
 }
 
+struct PlaybillMoreLikeSubject: Identifiable, Sendable {
+    let targetID: String
+    let tmdbID: Int
+    let kind: PlaybillMediaKind
+    let title: String
+
+    var id: String { targetID }
+}
+
+struct PlaybillTitleFeedbackBlock: View {
+    let targetID: String
+    let tmdbID: Int
+    let kind: PlaybillMediaKind
+    let title: String
+    @Bindable var viewModel: PlayerViewModel
+
+    @State private var rating: Int?
+    @State private var moreLikeThis = false
+    @State private var errorMessage: String?
+    @State private var showMoreLikeSheet = false
+    @State private var moreLikeSubject: PlaybillMoreLikeSubject?
+
+    private var filledStars: Int {
+        guard let rating else { return 0 }
+        return Int(ceil(Double(rating) / 2.0))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            KinemaSectionTitle("Tune Discover", systemImage: "wand.and.stars")
+            Text("Your rating is personal and separate from TMDB’s score. More like this shapes your recommendations.")
+                .font(KinemaType.metadata)
+                .foregroundStyle(KinemaTheme.secondaryText)
+
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Your rating")
+                            .font(KinemaType.labelStrong)
+                            .foregroundStyle(KinemaTheme.paper)
+                        Text(rating.map { "\($0)/10 · personal" } ?? "Not rated yet")
+                            .font(KinemaType.micro)
+                            .foregroundStyle(KinemaTheme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 4) {
+                        ForEach(1...5, id: \.self) { star in
+                            Button {
+                                setRating(star)
+                            } label: {
+                                Image(systemName: star <= filledStars ? "star.fill" : "star")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(star <= filledStars ? KinemaTheme.brass : KinemaTheme.secondaryText.opacity(0.6))
+                                    .frame(width: 30, height: 34)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Rate \(star) of 5")
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                }
+
+                Button(action: requestMoreLikeThis) {
+                    HStack(spacing: 12) {
+                        Image(systemName: moreLikeThis ? "checkmark.seal.fill" : "sparkles")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(KinemaTheme.brass)
+                            .frame(width: 36, height: 36)
+                            .background(KinemaTheme.brass.opacity(0.14), in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("More like this")
+                                .font(KinemaType.labelStrong)
+                                .foregroundStyle(KinemaTheme.paper)
+                            Text(moreLikeThis ? "Included in your Discover tuning" : "Ask Discover for similar titles")
+                                .font(KinemaType.micro)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(KinemaTheme.secondaryText.opacity(0.45))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(KinemaTheme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(KinemaTheme.hairline.opacity(0.65), lineWidth: 0.6)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlaybillCardPressStyle())
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.accent)
+            }
+        }
+        .task(id: targetID) {
+            await loadFeedback()
+        }
+        .sheet(item: $moreLikeSubject) { subject in
+            PlaybillMoreLikeThisSheet(subject: subject, viewModel: viewModel)
+        }
+    }
+
+    private func loadFeedback() async {
+        guard PlaybillPreferencesStore.isConfigured else { return }
+        if let items = try? await TMDBClient.discoverFeedback(),
+           let item = items.first(where: { $0.targetID == targetID }) {
+            rating = item.rating
+            moreLikeThis = item.moreLikeThis
+        }
+    }
+
+    private func setRating(_ star: Int) {
+        let candidate = star * 2
+        let nextValue = candidate == rating ? nil : candidate
+        let previous = rating
+        rating = nextValue
+        Task { @MainActor in
+            do {
+                _ = try await TMDBClient.updateDiscoverFeedback(
+                    targetID: targetID,
+                    tmdbID: tmdbID,
+                    kind: kind,
+                    title: title,
+                    update: .rating(nextValue)
+                )
+                errorMessage = nil
+                EventBus.shared.emit(.discoverFeedbackChanged)
+            } catch {
+                rating = previous
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func requestMoreLikeThis() {
+        let previous = moreLikeThis
+        moreLikeThis = true
+        Task { @MainActor in
+            do {
+                _ = try await TMDBClient.updateDiscoverFeedback(
+                    targetID: targetID,
+                    tmdbID: tmdbID,
+                    kind: kind,
+                    title: title,
+                    update: .moreLikeThis(true)
+                )
+                errorMessage = nil
+                EventBus.shared.emit(.discoverFeedbackChanged)
+                moreLikeSubject = PlaybillMoreLikeSubject(
+                    targetID: targetID,
+                    tmdbID: tmdbID,
+                    kind: kind,
+                    title: title
+                )
+            } catch {
+                moreLikeThis = previous
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+struct PlaybillMoreLikeThisSheet: View {
+    let subject: PlaybillMoreLikeSubject
+    @Bindable var viewModel: PlayerViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var results: [PlaybillSearchResult] = []
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    @State private var selectedResult: PlaybillSearchResult?
+    @State private var watchedAt = Date()
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                KinemaBackdrop()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        if isLoading {
+                            HStack(spacing: 10) {
+                                ProgressView().controlSize(.small)
+                                Text("Finding similar titles…")
+                                    .font(KinemaType.metadata)
+                                    .foregroundStyle(KinemaTheme.secondaryText)
+                            }
+                            .padding(16)
+                        } else if let errorMessage {
+                            Text(errorMessage)
+                                .font(KinemaType.metadata)
+                                .foregroundStyle(KinemaTheme.accent)
+                                .padding(16)
+                        } else if results.isEmpty {
+                            Text("No similar titles found right now.")
+                                .font(KinemaType.metadata)
+                                .foregroundStyle(KinemaTheme.secondaryText)
+                                .padding(16)
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(results) { result in
+                                    resultRow(result)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.top, 14)
+                    .padding(.bottom, 34)
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("More like \(subject.title)")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .navigationDestination(for: PlaybillRoute.self) { route in
+                destination(for: route)
+            }
+            .task { await load() }
+            .sheet(item: $selectedResult) { result in
+                NavigationStack {
+                    PlaybillAddSheet(result: result, watchedAt: $watchedAt, viewModel: viewModel)
+                        .navigationDestination(for: PlaybillRoute.self) { route in
+                            destination(for: route)
+                        }
+                }
+                #if os(iOS)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                #endif
+                #if os(macOS)
+                .frame(minWidth: 400)
+                #endif
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func resultRow(_ result: PlaybillSearchResult) -> some View {
+        let state = PlaybillStore.titleState(for: result)
+        if state.isExisting {
+            NavigationLink(value: route(for: result)) {
+                PlaybillSearchRow(result: result, state: state)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button {
+                selectedResult = result
+                watchedAt = Date()
+            } label: {
+                PlaybillSearchRow(result: result, state: state)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func route(for result: PlaybillSearchResult) -> PlaybillRoute {
+        let entry = PlaybillStore.entry(for: result.id) ?? CatalogEntry(
+            id: result.id,
+            kind: result.kind,
+            tmdbID: result.tmdbID,
+            title: result.title,
+            subtitle: result.subtitle,
+            year: result.year,
+            overview: result.overview,
+            posterPath: result.posterPath,
+            voteAverage: result.voteAverage,
+            voteCount: result.voteCount
+        )
+        return entry.kind == .tvShow ? .show(entry) : .title(entry, nil)
+    }
+
+    @ViewBuilder
+    private func destination(for route: PlaybillRoute) -> some View {
+        switch route {
+        case let .show(show):
+            PlaybillShowDetailView(show: show, viewModel: viewModel)
+        case let .title(entry, activityID):
+            PlaybillTitleDetailView(
+                item: PlaybillDiaryItem(
+                    activity: activityID.flatMap(PlaybillStore.activity(id:))
+                        ?? WatchActivity(targetID: entry.id, source: .manual),
+                    entry: entry
+                ),
+                viewModel: viewModel
+            )
+        case .list:
+            EmptyView()
+        }
+    }
+
+    private func load() async {
+        do {
+            results = try await TMDBClient.recommendations(
+                kind: subject.kind,
+                tmdbID: subject.tmdbID,
+                limit: 12
+            )
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+}
+
 struct PlaybillTitleDetailView: View {
     let item: PlaybillDiaryItem
     @Bindable var viewModel: PlayerViewModel
@@ -344,6 +666,16 @@ struct PlaybillTitleDetailView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
                     titleHeader
+
+                    if entry.kind == .movie {
+                        PlaybillTitleFeedbackBlock(
+                            targetID: entry.id,
+                            tmdbID: entry.tmdbID,
+                            kind: .movie,
+                            title: entry.title,
+                            viewModel: viewModel
+                        )
+                    }
 
                     if hasPartialProgress, let titleProgress {
                         VStack(alignment: .leading, spacing: 12) {
@@ -816,6 +1148,13 @@ struct PlaybillShowDetailView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
                     header
+                    PlaybillTitleFeedbackBlock(
+                        targetID: displayShow.id,
+                        tmdbID: displayShow.tmdbID,
+                        kind: .tvShow,
+                        title: displayShow.title,
+                        viewModel: viewModel
+                    )
                     progressCard
                     trackingBlock
                     seasonsBlock
@@ -1104,6 +1443,14 @@ struct PlaybillShowDetailView: View {
                                 .font(KinemaType.labelStrong)
                                 .foregroundStyle(KinemaTheme.paper)
                             HStack(spacing: 6) {
+                                if PlaybillShowProgress.isNewlyAired(next.episodeAirDate) {
+                                    Text("NEW")
+                                        .font(KinemaType.microBold)
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(KinemaTheme.accent, in: Capsule())
+                                }
                                 if let name = next.subtitle, !name.isEmpty {
                                     Text(name)
                                         .font(KinemaType.micro)
@@ -1224,6 +1571,7 @@ struct PlaybillShowDetailView: View {
             airDate: episode.airDate
         )
         let canMark = availability.canMarkWatched
+        let isNewEpisode = !watched && canMark && PlaybillShowProgress.isNewlyAired(episode.airDate)
         let entry = episodeCatalogEntry(season: season, episode: episode)
         let hasLocalMedia = PlaybillLibraryResolver.hasLinkedMedia(for: entry)
         let latestWatch = PlaybillStore.activities(for: episodeID).first
@@ -1258,6 +1606,14 @@ struct PlaybillShowDetailView: View {
                         Text(String(format: "S%02dE%02d", season, episode.episodeNumber))
                             .font(KinemaType.microStrong)
                             .foregroundStyle(KinemaTheme.secondaryText)
+                        if isNewEpisode {
+                            Text("NEW")
+                                .font(KinemaType.microBold)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(KinemaTheme.accent, in: Capsule())
+                        }
                         if let rating = episode.voteAverage, rating > 0 {
                             Text(String(format: "★ %.1f", rating))
                                 .font(KinemaType.microStrong)

@@ -585,6 +585,42 @@ public struct PlaybillDiscoverSection: Identifiable, Sendable, Equatable {
     }
 }
 
+public struct PlaybillDiscoverFeedbackItem: Identifiable, Sendable, Equatable {
+    public let targetID: String
+    public let tmdbID: Int
+    public let kind: PlaybillMediaKind
+    public let title: String
+    public let notInterested: Bool
+    public let moreLikeThis: Bool
+    public let rating: Int?
+
+    public var id: String { targetID }
+
+    public init(
+        targetID: String,
+        tmdbID: Int,
+        kind: PlaybillMediaKind,
+        title: String,
+        notInterested: Bool = false,
+        moreLikeThis: Bool = false,
+        rating: Int? = nil
+    ) {
+        self.targetID = targetID
+        self.tmdbID = tmdbID
+        self.kind = kind
+        self.title = title
+        self.notInterested = notInterested
+        self.moreLikeThis = moreLikeThis
+        self.rating = rating
+    }
+}
+
+public enum DiscoverFeedbackUpdate: Sendable {
+    case notInterested(Bool)
+    case moreLikeThis(Bool)
+    case rating(Int?)
+}
+
 public enum PlaybillTitleState: Sendable, Hashable {
     case new
     case tracked(TrackedShowStatus)

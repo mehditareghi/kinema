@@ -220,6 +220,73 @@ public enum TMDBClient {
         return results.compactMap(searchResult(from:))
     }
 
+    /// Stored Discover tuning: dismissed titles, more-like-this seeds, personal ratings.
+    public static func discoverFeedback() async throws -> [PlaybillDiscoverFeedbackItem] {
+        let json = try await kinemaGET("api/playbill/discover/feedback/")
+        guard let items = json["items"] as? [[String: Any]] else { return [] }
+        return items.compactMap { item in
+            guard let targetID = item["targetID"] as? String,
+                  let kindRaw = item["kind"] as? String,
+                  let kind = PlaybillMediaKind(rawValue: kindRaw)
+            else { return nil }
+            return PlaybillDiscoverFeedbackItem(
+                targetID: targetID,
+                tmdbID: intValue(item["tmdbID"]) ?? 0,
+                kind: kind,
+                title: item["title"] as? String ?? "",
+                notInterested: item["notInterested"] as? Bool ?? false,
+                moreLikeThis: item["moreLikeThis"] as? Bool ?? false,
+                rating: intValue(item["rating"])
+            )
+        }
+    }
+
+    @discardableResult
+    public static func updateDiscoverFeedback(
+        targetID: String,
+        tmdbID: Int,
+        kind: PlaybillMediaKind,
+        title: String,
+        update: DiscoverFeedbackUpdate
+    ) async throws -> [String: Any] {
+        guard PlaybillPreferencesStore.isConfigured else {
+            throw TMDBClientError.missingAPIKey
+        }
+        let kindValue: String
+        switch kind {
+        case .movie: kindValue = "movie"
+        case .tvShow: kindValue = "tvShow"
+        case .episode: kindValue = "episode"
+        }
+        var payload: [String: Any] = [
+            "targetID": targetID,
+            "tmdbID": tmdbID,
+            "kind": kindValue,
+            "title": title,
+        ]
+        switch update {
+        case .notInterested(let value):
+            payload["notInterested"] = value
+        case .moreLikeThis(let value):
+            payload["moreLikeThis"] = value
+        case .rating(let value):
+            payload["rating"] = value.map { $0 as Any } ?? NSNull()
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        do {
+            return try await KinemaHTTPClient.postJSON(
+                path: "api/playbill/discover/feedback/",
+                body: body
+            )
+        } catch let error as KinemaClientError {
+            throw mapKinemaError(error)
+        } catch let error as TMDBClientError {
+            throw error
+        } catch {
+            throw TMDBClientError.invalidResponse
+        }
+    }
+
     public static func trending(
         mediaType: String = "tv",
         window: String = "week",

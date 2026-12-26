@@ -103,6 +103,29 @@ public enum TMDBClient {
         return entry
     }
 
+    public static func fetchTVShowsBatch(ids: [Int]) async throws -> [CatalogEntry] {
+        guard !ids.isEmpty else { return [] }
+        guard PlaybillPreferencesStore.isConfigured else { throw TMDBClientError.missingAPIKey }
+        let items = ids.map { id -> [String: Any] in
+            ["kind": "tvShow", "tmdbID": id]
+        }
+        let body = try JSONSerialization.data(withJSONObject: ["items": items])
+        do {
+            let json = try await KinemaHTTPClient.postJSON(path: "api/tmdb/batch/", body: body)
+            guard let results = json["results"] as? [[String: Any]] else { return [] }
+            return results.compactMap { result in
+                guard let payload = result["result"] as? [String: Any] else { return nil }
+                return catalogEntry(fromKinema: payload)
+            }
+        } catch let error as KinemaClientError {
+            throw mapKinemaError(error)
+        } catch let error as TMDBClientError {
+            throw error
+        } catch {
+            throw TMDBClientError.invalidResponse
+        }
+    }
+
     public static func fetchSeasonSummaries(showID: Int) async throws -> [TMDBSeasonSummary] {
         let json = try await kinemaGET("api/tmdb/tv/\(showID)/seasons/")
         guard let seasons = json["seasons"] as? [[String: Any]] else { return [] }
@@ -310,7 +333,7 @@ public enum TMDBClient {
             seasonNumber: json["seasonNumber"] as? Int,
             episodeNumber: json["episodeNumber"] as? Int,
             episodeAirDate: dateFromString(json["episodeAirDate"] as? String),
-            cachedAt: Date(),
+            cachedAt: dateFromString(json["cachedAt"] as? String) ?? Date(),
             seriesStatus: json["seriesStatus"] as? String,
             seriesInProduction: json["seriesInProduction"] as? Bool,
             nextEpisodeAirDate: dateFromString(json["nextEpisodeAirDate"] as? String),

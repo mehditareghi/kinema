@@ -749,6 +749,33 @@ public enum PlaybillStore {
         return resolved
     }
 
+    /// Merge a batch of refreshed TMDB catalog entries with a single store write.
+    /// `cachedAt` is updated locally, but only meaningful metadata changes are queued.
+    @discardableResult
+    public static func upsertCatalogBatch(_ entries: [CatalogEntry]) -> Int {
+        guard !entries.isEmpty else { return 0 }
+        var db = load()
+        var changedIDs: [String] = []
+        for entry in entries {
+            let existing = db.catalog[entry.id]
+            var normalized = entry
+            if let existing {
+                normalized.cachedAt = existing.cachedAt
+            }
+            let changed = existing == nil || normalized != existing
+            let resolved = existing.map { mergeCatalogEntry(existing: $0, incoming: entry) } ?? entry
+            db.catalog[resolved.id] = resolved
+            if changed {
+                changedIDs.append(resolved.id)
+            }
+        }
+        save(db)
+        for id in changedIDs {
+            KinemaPlaybillSync.noteCatalogChanged(id)
+        }
+        return changedIDs.count
+    }
+
     /// Imports and filename matches often carry only identity fields. They must
     /// enrich an entry, never downgrade a previously fetched TMDB record back to
     /// a watched-only placeholder on the next app launch/import.

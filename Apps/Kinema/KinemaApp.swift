@@ -36,6 +36,9 @@ struct KinemaApp: App {
                         syncWiFiSharing()
                         if KinemaAuthStore.isSignedIn {
                             KinemaPlaybillSync.syncInBackground()
+                            Task(priority: .utility) { @MainActor in
+                                await PlaybillShowProgress.reconcileTrackedShowsIfNeeded()
+                            }
                         }
                         await PlaybillAirAlertScheduler.refresh()
                     }
@@ -62,6 +65,9 @@ struct KinemaApp: App {
                         Task { @MainActor in
                             LibraryRootStore.shared.handleAppBecameActive()
                             WiFiSharingServer.shared.refreshAddress()
+                            if KinemaAuthStore.isSignedIn {
+                                await PlaybillShowProgress.reconcileTrackedShowsIfNeeded()
+                            }
                             await PlaybillAirAlertScheduler.refresh()
                         }
                         scheduleWidgetRefresh(immediate: true)

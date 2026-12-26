@@ -1,4 +1,5 @@
 import Foundation
+import KinemaCore
 import KinemaMedia
 
 @MainActor
@@ -6,6 +7,10 @@ public enum PlaybillShowProgress {
     private static var seasonCache: [Int: [TMDBSeasonSummary]] = [:]
     private static var episodeCache: [String: [TMDBEpisodeSummary]] = [:]
     private static var watchedEpisodeIDsByShowCache: [String: Set<String>]?
+    private static let trackedReconcileTimestampKey = "playbill.trackedShowsLastReconciledAt"
+    private static let trackedReconcileCooldown: TimeInterval = 15 * 60
+    private static let trackedMetadataStaleInterval: TimeInterval = 6 * 60 * 60
+    private static var isReconcilingTrackedShows = false
 
     public static func invalidateWatchedEpisodeCache() {
         watchedEpisodeIDsByShowCache = nil
@@ -296,10 +301,10 @@ public enum PlaybillShowProgress {
         }
 
         if allowNetwork {
-            let metadataIsStale = tracked.status == .waiting
-                || show.seriesStatus == nil
+            let snapshotAt = PlaybillStore.showMetadataSnapshot(for: showTargetID)?.updatedAt
+            let metadataIsStale = show.seriesStatus == nil
                 || show.lastAiredSeasonNumber == nil
-                || Date().timeIntervalSince(show.cachedAt) > 3_600
+                || Date().timeIntervalSince(max(show.cachedAt, snapshotAt ?? .distantPast)) > 3_600
             if metadataIsStale, let refreshed = try? await TMDBClient.fetchTVShow(id: show.tmdbID) {
                 show = PlaybillStore.upsertCatalog(refreshed)
                 await refreshCacheFromNetwork(showID: show.tmdbID)
@@ -315,6 +320,94 @@ public enum PlaybillShowProgress {
         let derived = derivedTrackingStatus(for: showTargetID, summary: summary)
         PlaybillStore.updateTrackedShowStatus(targetID: showTargetID, status: derived, notify: allowNetwork)
         return derived
+    }
+
+    /// Refresh tracked series metadata (batched) and rebuild episode maps when
+    /// new episodes or season changes arrive — without requiring the user to
+    /// open each show detail page.
+    @discardableResult
+    public static func reconcileTrackedShowsIfNeeded(force: Bool = false) async -> Int {
+        guard PlaybillPreferencesStore.isConfigured, !isReconcilingTrackedShows else { return 0 }
+        let defaults = UserDefaults.standard
+        if !force,
+           let last = defaults.object(forKey: trackedReconcileTimestampKey) as? Date,
+           Date().timeIntervalSince(last) < trackedReconcileCooldown {
+            return 0
+        }
+        isReconcilingTrackedShows = true
+        defer { isReconcilingTrackedShows = false }
+
+        let now = Date()
+        let activeStatuses: Set<TrackedShowStatus> = [.watching, .waiting, .planToWatch]
+        let candidates: [(tracked: TrackedShow, show: CatalogEntry)] = PlaybillStore.trackedShows().compactMap { tracked in
+            guard activeStatuses.contains(tracked.status),
+                  let show = PlaybillStore.entry(for: tracked.targetID),
+                  show.kind == .tvShow,
+                  show.tmdbID > 0 else { return nil }
+            let snapshotAt = PlaybillStore.showMetadataSnapshot(for: show.id)?.updatedAt
+            let lastMetadata = max(show.cachedAt, snapshotAt ?? .distantPast)
+            let stale = show.seriesStatus == nil
+                || show.lastAiredSeasonNumber == nil
+                || show.lastAiredEpisodeNumber == nil
+                || now.timeIntervalSince(lastMetadata) >= trackedMetadataStaleInterval
+                || !hasCompleteEpisodeMetadata(for: show.id)
+            return stale ? (tracked, show) : nil
+        }
+        defaults.set(now, forKey: trackedReconcileTimestampKey)
+        guard !candidates.isEmpty else { return 0 }
+
+        let oldByTMDBID = Dictionary(
+            candidates.map { ($0.show.tmdbID, $0.show) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let oldTrackedByTarget = Dictionary(
+            candidates.map { ($0.tracked.targetID, $0.tracked) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let ids = Array(Set(candidates.map(\.show.tmdbID)))
+        let chunkSize = 24
+        var changedCount = 0
+
+        var index = 0
+        while index < ids.count {
+            let chunk = Array(ids[index..<min(index + chunkSize, ids.count)])
+            index += chunkSize
+            guard let fetched = try? await TMDBClient.fetchTVShowsBatch(ids: chunk),
+                  !fetched.isEmpty else { continue }
+            _ = PlaybillStore.upsertCatalogBatch(fetched)
+
+            for updated in fetched {
+                let targetID = updated.id
+                guard let oldShow = oldByTMDBID[updated.tmdbID] else { continue }
+                let metadataChanged = oldShow.lastAiredSeasonNumber != updated.lastAiredSeasonNumber
+                    || oldShow.lastAiredEpisodeNumber != updated.lastAiredEpisodeNumber
+                    || oldShow.lastEpisodeAirDate != updated.lastEpisodeAirDate
+                    || oldShow.nextEpisodeAirDate != updated.nextEpisodeAirDate
+                    || oldShow.totalEpisodeCount != updated.totalEpisodeCount
+                    || oldShow.seriesStatus != updated.seriesStatus
+                    || oldShow.seriesInProduction != updated.seriesInProduction
+                let needsEpisodeRefresh = metadataChanged || !hasCompleteEpisodeMetadata(for: targetID)
+                guard needsEpisodeRefresh else { continue }
+                await refreshCacheFromNetwork(showID: updated.tmdbID)
+                changedCount += 1
+
+                let tracked = PlaybillStore.trackedShow(for: targetID) ?? oldTrackedByTarget[targetID]
+                guard let tracked,
+                      let summary = await progressSummary(for: targetID, allowNetwork: false) else { continue }
+                let derived = derivedTrackingStatus(for: targetID, summary: summary)
+                if derived != tracked.status {
+                    PlaybillStore.updateTrackedShowStatus(
+                        targetID: targetID,
+                        status: derived,
+                        notify: false
+                    )
+                }
+            }
+        }
+        if changedCount > 0 {
+            EventBus.shared.emit(.playbillUpdated)
+        }
+        return changedCount
     }
 
     public static func seasonRows(

@@ -535,6 +535,9 @@ struct PlaybillTimelineTab: View {
     }
 
     private func loadProgramme(forceNetwork: Bool) async {
+        if forceNetwork {
+            await PlaybillShowProgress.reconcileTrackedShowsIfNeeded()
+        }
         if sections.isEmpty { isLoading = true }
         // Prefer last Kinema payload so artwork doesn't flash through a local rebuild.
         if sections.isEmpty {

@@ -17,7 +17,7 @@ public enum PlaybillShowFeedBuilder {
 
         var feeds: [PlaybillShowFeed] = []
         for tracked in PlaybillStore.trackedShows() {
-            guard tracked.status == .watching || tracked.status == .planToWatch else { continue }
+            guard tracked.status == .watching || tracked.status == .waiting || tracked.status == .planToWatch else { continue }
             guard let show = PlaybillStore.entry(for: tracked.targetID), show.kind == .tvShow else { continue }
             // Prefer cache-only first; warm only when this show has no season cache yet.
             if let cached = syncFeed(for: show.id, recentLimit: recentLimit),
@@ -72,7 +72,7 @@ public enum PlaybillShowFeedBuilder {
         let tracked = PlaybillStore.trackedShows()
         guard !tracked.isEmpty else { return [] }
         return tracked.compactMap { tracked in
-            guard tracked.status == .watching || tracked.status == .planToWatch else { return nil }
+            guard tracked.status == .watching || tracked.status == .waiting || tracked.status == .planToWatch else { return nil }
             return syncFeed(for: tracked.targetID, recentLimit: recentLimit)
         }
     }

@@ -4,11 +4,66 @@ import KinemaMedia
 
 @MainActor
 public enum PlaybillStore {
-    private static let fileName = "playbill.json"
+    private static let legacyFileName = "playbill.json"
     private static var memoryCache: PlaybillDatabase?
+    private static var cachedAccountKey: String?
+
+    /// The on-disk cache is scoped to the signed-in account ("local" when
+    /// signed out) so one account's diary can never leak into another's.
+    private static var scopedFileName: String {
+        let key = KinemaAuthStore.accountStorageKey
+        return key == "local" ? "playbill-local.json" : "playbill-\(key).json"
+    }
+
+    private static func storeDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = base.appendingPathComponent("Kinema", isDirectory: true)
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+           !isDirectory.boolValue {
+            let recovered = base.appendingPathComponent("Kinema.playbill-recovered.json")
+            try? FileManager.default.removeItem(at: recovered)
+            try? FileManager.default.moveItem(at: directory, to: recovered)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? FileManager.default.moveItem(at: recovered, to: directory.appendingPathComponent(legacyFileName))
+        } else {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        return directory
+    }
+
+    /// Drop the in-memory cache and switch to the (new) account's bucket.
+    /// A first-ever sign-in adopts the signed-out local diary so data logged
+    /// offline before creating an account still syncs; an account that has
+    /// synced on this device before never receives another bucket's rows.
+    public static func resetForAccountChange() {
+        memoryCache = nil
+        cachedAccountKey = nil
+        adoptLocalCacheIfFreshAccount()
+        _ = load()
+        EventBus.shared.emit(.playbillUpdated)
+        Task { @MainActor in
+            await PlaybillWidgetSnapshotPublisher.publish()
+        }
+    }
+
+    private static func adoptLocalCacheIfFreshAccount() {
+        guard KinemaAuthStore.isSignedIn else { return }
+        // Only a never-signed-in local diary may be adopted. If this install
+        // synced under a previous account, its leftover cache stays put —
+        // adopting it here would leak that account's diary into this one.
+        guard !KinemaPlaybillSync.hasPriorSyncState else { return }
+        let scoped = storeURL()
+        guard !FileManager.default.fileExists(atPath: scoped.path) else { return }
+        let local = storeDirectory().appendingPathComponent("playbill-local.json")
+        guard FileManager.default.fileExists(atPath: local.path) else { return }
+        try? FileManager.default.copyItem(at: local, to: scoped)
+    }
 
     public static func reload() {
         memoryCache = nil
+        cachedAccountKey = nil
         _ = load()
     }
 
@@ -1728,21 +1783,22 @@ public enum PlaybillStore {
     }
 
     private static func storeURL() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let directory = base.appendingPathComponent("Kinema", isDirectory: true)
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
-           !isDirectory.boolValue {
-            let recovered = base.appendingPathComponent("Kinema.playbill-recovered.json")
-            try? FileManager.default.removeItem(at: recovered)
-            try? FileManager.default.moveItem(at: directory, to: recovered)
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? FileManager.default.moveItem(at: recovered, to: directory.appendingPathComponent(fileName))
-        } else {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = storeDirectory()
+        let scoped = directory.appendingPathComponent(scopedFileName)
+        // One-time upgrade: the pre-scoping cache belongs to whoever is
+        // signed in on first launch after the upgrade. Signed out, it only
+        // migrates to the local bucket when this install never synced
+        // (a genuine local-only diary); after a previous account synced,
+        // the leftover stays unadopted rather than risk leaking across
+        // accounts — that account's server copy remains canonical.
+        if !FileManager.default.fileExists(atPath: scoped.path) {
+            let legacy = directory.appendingPathComponent(legacyFileName)
+            if FileManager.default.fileExists(atPath: legacy.path),
+               KinemaAuthStore.isSignedIn || !KinemaPlaybillSync.hasPriorSyncState {
+                try? FileManager.default.moveItem(at: legacy, to: scoped)
+            }
         }
-        return directory.appendingPathComponent(fileName)
+        return scoped
     }
 
     private static func ensureSystemLists(in database: inout PlaybillDatabase) {
@@ -2024,18 +2080,21 @@ public enum PlaybillStore {
     }
 
     private static func load() -> PlaybillDatabase {
-        if let memoryCache { return memoryCache }
+        let accountKey = KinemaAuthStore.accountStorageKey
+        if let memoryCache, cachedAccountKey == accountKey { return memoryCache }
         let url = storeURL()
         guard let data = try? Data(contentsOf: url) else {
             var fresh = PlaybillDatabase()
             ensureSystemLists(in: &fresh)
             memoryCache = fresh
+            cachedAccountKey = accountKey
             return fresh
         }
         guard let decoded = try? PlaybillJSON.makeDecoder().decode(PlaybillDatabase.self, from: data) else {
             var fresh = PlaybillDatabase()
             ensureSystemLists(in: &fresh)
             memoryCache = fresh
+            cachedAccountKey = accountKey
             return fresh
         }
         var database = decoded
@@ -2045,6 +2104,7 @@ public enum PlaybillStore {
         let repaired = repairWatchedSeriesTracking(in: &database) + repairTrackedShowStatuses(in: &database)
         database.version = PlaybillDatabase.currentVersion
         memoryCache = database
+        cachedAccountKey = accountKey
         if needsMigrationRepair || repaired > 0 {
             save(database, invalidateDerivedCaches: false)
         }
@@ -2066,6 +2126,7 @@ public enum PlaybillStore {
             _ = pruneStaleWatchlistItems(in: &database)
         }
         memoryCache = database
+        cachedAccountKey = KinemaAuthStore.accountStorageKey
         let url = storeURL()
         // Avoid sortedKeys — catastrophic on large Trakt-imported catalogs.
         let encoder = PlaybillJSON.makeEncoder()

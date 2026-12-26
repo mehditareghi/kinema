@@ -53,6 +53,31 @@ public enum KinemaAuthStore {
         load()?.username ?? ""
     }
 
+    /// Stable namespace for per-account local storage (Playbill cache, sync
+    /// queues/cursors). `"local"` when signed out; otherwise a short hash of
+    /// the lowercased email so different accounts never share a bucket.
+    public static var accountStorageKey: String {
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard isSignedIn, !trimmed.isEmpty else { return "local" }
+        return accountHash(for: trimmed)
+    }
+
+    private static func accountHash(for email: String) -> String {
+        // FNV-1a (64-bit) ×2 with different seeds — a filename namespace,
+        // not a security boundary; collision across one's own accounts is
+        // negligible and the value must be stable across launches.
+        var first: UInt64 = 0xcbf29ce484222325
+        var second: UInt64 = 0x84222325cbf29ce4
+        for byte in email.utf8 {
+            first ^= UInt64(byte)
+            first &*= 0x100000001b3
+            second ^= UInt64(byte)
+            second &*= 0x100000001b3
+            second = (second << 13) | (second >> 51)
+        }
+        return String(format: "%016llx%016llx", first, second)
+    }
+
     public static var email: String { username }
 
     public static var isSignedIn: Bool {

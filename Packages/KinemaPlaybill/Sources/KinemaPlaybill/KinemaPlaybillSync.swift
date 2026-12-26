@@ -5,41 +5,54 @@ import KinemaCore
 /// Local `playbill.json` is a cache. No full-diary snapshot download/upload.
 @MainActor
 public enum KinemaPlaybillSync {
-    private static let sinceKey = "kinema.playbill.since"
-    private static let revisionKey = "kinema.playbill.lastServerRevision"
+    // Keys are scoped to the signed-in account
+    // (`kinema.playbill.<accountHash>.<name>`, or `.local.`) so pending
+    // queues, cursors, and sync state never cross accounts. Pre-scoping
+    // unscoped keys are migrated once on first load after upgrade.
+    private static func scopedKey(_ name: String) -> String {
+        "kinema.playbill.\(KinemaAuthStore.accountStorageKey).\(name)"
+    }
 
-    private static let activityUpsertsKey = "kinema.playbill.pendingActivities"
-    private static let activityDeletesKey = "kinema.playbill.pendingActivityDeletes"
-    private static let catalogUpsertsKey = "kinema.playbill.pendingCatalog"
-    private static let catalogDeletesKey = "kinema.playbill.pendingCatalogDeletes"
-    private static let trackedUpsertsKey = "kinema.playbill.pendingTracked"
-    private static let trackedDeletesKey = "kinema.playbill.pendingTrackedDeletes"
-    private static let resumeUpsertsKey = "kinema.playbill.pendingResumeUpserts"
-    private static let resumeDeletesKey = "kinema.playbill.pendingResumeDeletes"
-    private static let listsUpsertsKey = "kinema.playbill.pendingLists"
-    private static let listsDeletesKey = "kinema.playbill.pendingListsDeletes"
-    private static let listItemsUpsertsKey = "kinema.playbill.pendingListItems"
-    private static let listItemsDeletesKey = "kinema.playbill.pendingListItemsDeletes"
-    private static let memoriesUpsertsKey = "kinema.playbill.pendingMemories"
-    private static let memoriesDeletesKey = "kinema.playbill.pendingMemoriesDeletes"
-    private static let snapshotsUpsertsKey = "kinema.playbill.pendingSnapshots"
-    private static let snapshotsDeletesKey = "kinema.playbill.pendingSnapshotsDeletes"
-    private static let mediaLinksUpsertsKey = "kinema.playbill.pendingMediaLinks"
-    private static let mediaLinksDeletesKey = "kinema.playbill.pendingMediaLinksDeletes"
-    private static let pendingUpsertsKey = "kinema.playbill.pendingResolutions"
-    private static let pendingDeletesKey = "kinema.playbill.pendingResolutionsDeletes"
+    private static func unscopedKey(_ name: String) -> String {
+        "kinema.playbill.\(name)"
+    }
 
-    private static let allQueueKeys = [
-        activityUpsertsKey, activityDeletesKey,
-        catalogUpsertsKey, catalogDeletesKey,
-        trackedUpsertsKey, trackedDeletesKey,
-        resumeUpsertsKey, resumeDeletesKey,
-        listsUpsertsKey, listsDeletesKey,
-        listItemsUpsertsKey, listItemsDeletesKey,
-        memoriesUpsertsKey, memoriesDeletesKey,
-        snapshotsUpsertsKey, snapshotsDeletesKey,
-        mediaLinksUpsertsKey, mediaLinksDeletesKey,
-        pendingUpsertsKey, pendingDeletesKey,
+    private static var sinceKey: String { scopedKey("since") }
+    private static var revisionKey: String { scopedKey("lastServerRevision") }
+    private static var lastSyncedAtKey: String { scopedKey("lastSyncedAt") }
+
+    private static var activityUpsertsKey: String { scopedKey("pendingActivities") }
+    private static var activityDeletesKey: String { scopedKey("pendingActivityDeletes") }
+    private static var catalogUpsertsKey: String { scopedKey("pendingCatalog") }
+    private static var catalogDeletesKey: String { scopedKey("pendingCatalogDeletes") }
+    private static var trackedUpsertsKey: String { scopedKey("pendingTracked") }
+    private static var trackedDeletesKey: String { scopedKey("pendingTrackedDeletes") }
+    private static var resumeUpsertsKey: String { scopedKey("pendingResumeUpserts") }
+    private static var resumeDeletesKey: String { scopedKey("pendingResumeDeletes") }
+    private static var listsUpsertsKey: String { scopedKey("pendingLists") }
+    private static var listsDeletesKey: String { scopedKey("pendingListsDeletes") }
+    private static var listItemsUpsertsKey: String { scopedKey("pendingListItems") }
+    private static var listItemsDeletesKey: String { scopedKey("pendingListItemsDeletes") }
+    private static var memoriesUpsertsKey: String { scopedKey("pendingMemories") }
+    private static var memoriesDeletesKey: String { scopedKey("pendingMemoriesDeletes") }
+    private static var snapshotsUpsertsKey: String { scopedKey("pendingSnapshots") }
+    private static var snapshotsDeletesKey: String { scopedKey("pendingSnapshotsDeletes") }
+    private static var mediaLinksUpsertsKey: String { scopedKey("pendingMediaLinks") }
+    private static var mediaLinksDeletesKey: String { scopedKey("pendingMediaLinksDeletes") }
+    private static var pendingUpsertsKey: String { scopedKey("pendingResolutions") }
+    private static var pendingDeletesKey: String { scopedKey("pendingResolutionsDeletes") }
+
+    private static let queueNames = [
+        "pendingActivities", "pendingActivityDeletes",
+        "pendingCatalog", "pendingCatalogDeletes",
+        "pendingTracked", "pendingTrackedDeletes",
+        "pendingResumeUpserts", "pendingResumeDeletes",
+        "pendingLists", "pendingListsDeletes",
+        "pendingListItems", "pendingListItemsDeletes",
+        "pendingMemories", "pendingMemoriesDeletes",
+        "pendingSnapshots", "pendingSnapshotsDeletes",
+        "pendingMediaLinks", "pendingMediaLinksDeletes",
+        "pendingResolutions", "pendingResolutionsDeletes",
     ]
 
     private static var pushTask: Task<Void, Never>?
@@ -72,32 +85,88 @@ public enum KinemaPlaybillSync {
     public private(set) static var lastError: String?
     public static var isSyncInProgress: Bool { isSyncing }
 
+    /// When this account last finished a successful sync on this device.
+    private static var storedLastSyncedAt: Date?
+    private static var lastSyncedScope: String?
+    public static var lastSyncedAt: Date? {
+        let scope = KinemaAuthStore.accountStorageKey
+        if lastSyncedScope != scope {
+            lastSyncedScope = scope
+            reloadLastSyncedAt()
+        }
+        return storedLastSyncedAt
+    }
+
+    /// Local changes still waiting to push for the current account.
+    public static var pendingChangeCount: Int {
+        loadPersistedQueues()
+        return pendingActivityIDs.count + pendingDeletedActivityIDs.count
+            + pendingCatalogIDs.count + pendingDeletedCatalogIDs.count
+            + pendingTrackedIDs.count + pendingDeletedTrackedIDs.count
+            + pendingResumeKeys.count + pendingResumeDeleteKeys.count
+            + pendingListIDs.count + pendingDeletedListIDs.count
+            + pendingListItemIDs.count + pendingDeletedListItemIDs.count
+            + pendingMemoryKeys.count + pendingDeletedMemoryKeys.count
+            + pendingSnapshotKeys.count + pendingDeletedSnapshotKeys.count
+            + pendingMediaLinkIDs.count + pendingDeletedMediaLinkIDs.count
+            + pendingResolutionIDs.count + pendingDeletedResolutionIDs.count
+    }
+
+    private static func recordSuccessfulSync() {
+        let now = Date()
+        storedLastSyncedAt = now
+        lastSyncedScope = KinemaAuthStore.accountStorageKey
+        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: lastSyncedAtKey)
+        EventBus.shared.emit(.playbillSynced)
+        EventBus.shared.emit(.playbillUpdated)
+    }
+
+    private static func reloadLastSyncedAt() {
+        let interval = UserDefaults.standard.double(forKey: lastSyncedAtKey)
+        storedLastSyncedAt = interval > 0 ? Date(timeIntervalSince1970: interval) : nil
+        lastSyncedScope = KinemaAuthStore.accountStorageKey
+    }
+
     /// Match server MAX_LIMIT — fewer round-trips on first sync.
     private static let pageLimit = 500
 
-    private static let legacyPrefix = "backlot.playbill."
-
-    private static func legacyKey(for key: String) -> String? {
-        let prefix = "kinema.playbill."
-        guard key.hasPrefix(prefix) else { return nil }
-        return legacyPrefix + key.dropFirst(prefix.count)
+    private static func backlotKey(forName name: String) -> String {
+        "backlot.playbill.\(name)"
     }
 
-    private static func stringValue(for key: String) -> String? {
-        if let value = UserDefaults.standard.string(forKey: key) {
+    /// True when pre-account-scoping sync cursors exist — i.e. this install
+    /// previously synced under some account. Used to tell a never-signed-in
+    /// local diary (adoptable on first sign-in) from a previous account's
+    /// leftover cache (must never be adopted into another account).
+    public static var hasPriorSyncState: Bool {
+        for key in [
+            unscopedKey("since"), unscopedKey("lastServerRevision"),
+            backlotKey(forName: "since"), backlotKey(forName: "lastServerRevision"),
+        ] where UserDefaults.standard.object(forKey: key) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// Scoped key first, then one-time migration from the pre-scoping
+    /// unscoped key, then the even older `backlot.*` key.
+    private static func stringValue(forName name: String) -> String? {
+        let scoped = scopedKey(name)
+        if let value = UserDefaults.standard.string(forKey: scoped) {
             return value
         }
-        guard let legacy = legacyKey(for: key),
-              let value = UserDefaults.standard.string(forKey: legacy) else {
-            return nil
+        for fallback in [unscopedKey(name), backlotKey(forName: name)] {
+            if let value = UserDefaults.standard.string(forKey: fallback) {
+                UserDefaults.standard.set(value, forKey: scoped)
+                UserDefaults.standard.removeObject(forKey: fallback)
+                return value
+            }
         }
-        UserDefaults.standard.set(value, forKey: key)
-        UserDefaults.standard.removeObject(forKey: legacy)
-        return value
+        return nil
     }
 
     public static var lastSince: String? {
-        get { stringValue(for: sinceKey) }
+        get { stringValue(forName: "since") }
         set {
             if let newValue {
                 UserDefaults.standard.set(newValue, forKey: sinceKey)
@@ -109,27 +178,34 @@ public enum KinemaPlaybillSync {
 
     public static var lastServerRevision: Int {
         get {
-            if UserDefaults.standard.object(forKey: revisionKey) != nil {
-                return UserDefaults.standard.integer(forKey: revisionKey)
+            let scoped = revisionKey
+            if UserDefaults.standard.object(forKey: scoped) != nil {
+                return UserDefaults.standard.integer(forKey: scoped)
             }
-            guard let legacy = legacyKey(for: revisionKey),
-                  UserDefaults.standard.object(forKey: legacy) != nil else {
-                return 0
+            for fallback in [unscopedKey("lastServerRevision"), backlotKey(forName: "lastServerRevision")] {
+                if UserDefaults.standard.object(forKey: fallback) != nil {
+                    let value = UserDefaults.standard.integer(forKey: fallback)
+                    UserDefaults.standard.set(value, forKey: scoped)
+                    UserDefaults.standard.removeObject(forKey: fallback)
+                    return value
+                }
             }
-            let value = UserDefaults.standard.integer(forKey: legacy)
-            UserDefaults.standard.set(value, forKey: revisionKey)
-            UserDefaults.standard.removeObject(forKey: legacy)
-            return value
+            return 0
         }
         set { UserDefaults.standard.set(newValue, forKey: revisionKey) }
     }
 
-    /// Reset cursors and pending mutations when the signed-in account changes.
+    /// Switch to the (new) signed-in account's bucket. Other accounts'
+    /// queues, cursors, and cache stay on disk untouched — signing back
+    /// in resumes them; nothing is pushed to the wrong account.
     public static func resetForAccountChange() {
         accountEpoch += 1
         pushTask?.cancel()
+        pushTask = nil
         backgroundSyncTask?.cancel()
-        loadPersistedQueues()
+        backgroundSyncTask = nil
+        isSyncing = false
+        lastError = nil
         pendingActivityIDs.removeAll()
         pendingDeletedActivityIDs.removeAll()
         pendingCatalogIDs.removeAll()
@@ -150,12 +226,20 @@ public enum KinemaPlaybillSync {
         pendingDeletedMediaLinkIDs.removeAll()
         pendingResolutionIDs.removeAll()
         pendingDeletedResolutionIDs.removeAll()
-        for key in allQueueKeys + [sinceKey, revisionKey] {
-            UserDefaults.standard.removeObject(forKey: key)
-            if let legacy = legacyKey(for: key) {
-                UserDefaults.standard.removeObject(forKey: legacy)
+        didLoadQueues = false
+        reloadLastSyncedAt()
+        loadPersistedQueues()
+        // The just-loaded account consumed any pre-scoping unscoped keys
+        // it needed; retire remnants so they can't be adopted twice.
+        // (Signed-out resets leave them for the next signed-in account,
+        // matching the one-time cache-file migration in PlaybillStore.)
+        if KinemaAuthStore.isSignedIn {
+            for name in queueNames + ["since", "lastServerRevision"] {
+                UserDefaults.standard.removeObject(forKey: unscopedKey(name))
             }
         }
+        PlaybillStore.resetForAccountChange()
+        EventBus.shared.emit(.playbillUpdated)
     }
 
     /// Fire-and-forget sync for sign-in / app launch — never block the UI.
@@ -169,20 +253,40 @@ public enum KinemaPlaybillSync {
                 // superseded
             } catch {
                 lastError = error.localizedDescription
+                EventBus.shared.emit(.playbillUpdated)
             }
         }
     }
 
-    /// Push local mutations, then pull changed pages unless the server is unchanged.
+    /// Manual "Refresh Playbill": flush pending changes, then re-pull
+    /// everything (ignoring the revision short-circuit) and push any
+    /// local-only recent activity the pull didn't know about.
     @discardableResult
-    public static func syncNow() async throws -> SyncResult {
+    public static func refreshPlaybill() async throws -> SyncResult {
+        try await syncNow(forceFullPull: true)
+    }
+
+    /// Retry pushing pending changes, then pull if the server moved.
+    @discardableResult
+    public static func retrySync() async throws -> SyncResult {
+        try await syncNow()
+    }
+
+    /// Push local mutations, then pull changed pages unless the server is unchanged.
+    /// `forceFullPull` re-pulls from scratch (manual refresh).
+    @discardableResult
+    public static func syncNow(forceFullPull: Bool = false) async throws -> SyncResult {
         guard KinemaAuthStore.isSignedIn else { throw KinemaClientError.notSignedIn }
         guard !isSyncing else {
             return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: false)
         }
         isSyncing = true
-        defer { isSyncing = false }
+        defer {
+            isSyncing = false
+            EventBus.shared.emit(.playbillUpdated)
+        }
         lastError = nil
+        EventBus.shared.emit(.playbillUpdated)
         pushTask?.cancel()
         pushTask = nil
         let epoch = accountEpoch
@@ -194,12 +298,19 @@ public enum KinemaPlaybillSync {
             let sinceBeforePull = lastSince
             let isFirstSync = sinceBeforePull == nil
             let persistedRevision = lastServerRevision
-            let status = try await fetchStatus(includeCounts: isFirstSync)
+            let status = try await fetchStatus(includeCounts: isFirstSync || forceFullPull)
             guard epoch == accountEpoch else {
                 return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: false)
             }
 
-            if isFirstSync {
+            if isFirstSync || forceFullPull {
+                if forceFullPull && !isFirstSync {
+                    // Push first so the full re-pull can't clobber local edits.
+                    _ = try await flushPendingUpserts()
+                    guard epoch == accountEpoch else {
+                        return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: false)
+                    }
+                }
                 // First sync: merge cloud data first so local stale rows cannot
                 // overwrite the server; then push local-only/queued changes.
                 let pull = try await pullPriorityThenRest(since: nil)
@@ -217,6 +328,10 @@ public enum KinemaPlaybillSync {
                 }
                 enqueueRecentLocalActivitiesForPush()
                 let pushed = try await flushPendingUpserts()
+                guard epoch == accountEpoch else {
+                    return SyncResult(pulledActivities: 0, serverRevision: lastServerRevision, pushed: pushed)
+                }
+                recordSuccessfulSync()
                 return SyncResult(
                     pulledActivities: pull.pulled,
                     serverRevision: lastServerRevision,
@@ -241,6 +356,9 @@ public enum KinemaPlaybillSync {
                 applyPullWatermark(pull)
                 pulled = pull.pulled
             }
+            if epoch == accountEpoch {
+                recordSuccessfulSync()
+            }
             return SyncResult(
                 pulledActivities: pulled,
                 serverRevision: lastServerRevision,
@@ -249,6 +367,7 @@ public enum KinemaPlaybillSync {
         } catch {
             if epoch == accountEpoch {
                 lastError = error.localizedDescription
+                EventBus.shared.emit(.playbillUpdated)
             }
             throw error
         }
@@ -282,16 +401,21 @@ public enum KinemaPlaybillSync {
     }
 
     private static func loadStrings(_ key: String) -> Set<String> {
-        if let values = UserDefaults.standard.stringArray(forKey: key) {
-            return Set(values)
+        var result = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        // One-time migration: pre-scoping unscoped key, then `backlot.*`.
+        // Union (not replace) so a bucket that already has entries keeps them.
+        guard let name = key.split(separator: ".").last.map(String.init) else {
+            return result
         }
-        guard let legacy = legacyKey(for: key),
-              let values = UserDefaults.standard.stringArray(forKey: legacy) else {
-            return []
+        for fallback in [unscopedKey(name), backlotKey(forName: name)] {
+            if let values = UserDefaults.standard.stringArray(forKey: fallback) {
+                result.formUnion(values)
+                UserDefaults.standard.removeObject(forKey: fallback)
+            }
         }
-        let result = Set(values)
-        persistStrings(result, key: key)
-        UserDefaults.standard.removeObject(forKey: legacy)
+        if result != Set(UserDefaults.standard.stringArray(forKey: key) ?? []) {
+            persistStrings(result, key: key)
+        }
         return result
     }
 
@@ -407,6 +531,7 @@ public enum KinemaPlaybillSync {
             pendingResolutionIDs.insert(id)
             persistStrings(pendingResolutionIDs, key: pendingUpsertsKey)
         }
+        EventBus.shared.emit(.playbillUpdated)
         scheduleFlush()
     }
 
@@ -465,6 +590,7 @@ public enum KinemaPlaybillSync {
             pendingDeletedResolutionIDs.insert(id)
             persistStrings(pendingDeletedResolutionIDs, key: pendingDeletesKey)
         }
+        EventBus.shared.emit(.playbillUpdated)
         scheduleFlush()
     }
 
@@ -687,6 +813,7 @@ public enum KinemaPlaybillSync {
                 _ = try await flushPendingUpserts()
             } catch {
                 lastError = error.localizedDescription
+                EventBus.shared.emit(.playbillUpdated)
             }
         }
     }

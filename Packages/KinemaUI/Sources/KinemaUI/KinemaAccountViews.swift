@@ -1,4 +1,5 @@
 import SwiftUI
+import KinemaCore
 import KinemaPlaybill
 
 /// Sign-in / create-account for Kinema (email + password).
@@ -66,6 +67,8 @@ struct KinemaSignInForm: View {
         }
         .buttonStyle(.bordered)
         .kinemaComposerButtonStyle()
+
+        KinemaSyncStatusView()
     }
 
     @ViewBuilder
@@ -175,6 +178,132 @@ struct KinemaSignInForm: View {
         password = ""
         refreshState()
         onChanged?()
+    }
+}
+
+/// Visible Playbill sync state for the signed-in account: last successful
+/// sync, changes still waiting to push, last error, plus manual
+/// Refresh / Retry. Refreshes itself from Playbill update/sync events.
+struct KinemaSyncStatusView: View {
+    @State private var isSignedIn = KinemaAuthStore.isSignedIn
+    @State private var isSyncing = KinemaPlaybillSync.isSyncInProgress
+    @State private var pendingCount = KinemaPlaybillSync.pendingChangeCount
+    @State private var lastSyncedAt = KinemaPlaybillSync.lastSyncedAt
+    @State private var lastError = KinemaPlaybillSync.lastError
+    @State private var eventToken: UUID?
+
+    private var accent: Color { KinemaTheme.accent }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(KinemaCopy.playbillSyncTitle, systemImage: "icloud.and.arrow.up")
+                .font(KinemaType.labelStrong)
+                .foregroundStyle(KinemaTheme.secondaryText)
+
+            if isSignedIn {
+                statusRow
+                if let lastError, !isSyncing {
+                    Text(lastError)
+                        .font(KinemaType.metadata)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    Button(action: refresh) {
+                        if isSyncing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            KinemaComposerButtonLabel(KinemaCopy.playbillRefresh, systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(accent)
+                    .kinemaComposerButtonStyle()
+                    .disabled(isSyncing)
+
+                    if lastError != nil || pendingCount > 0 {
+                        Button(action: retry) {
+                            KinemaComposerButtonLabel(KinemaCopy.playbillRetrySync, systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(.bordered)
+                        .kinemaComposerButtonStyle()
+                        .disabled(isSyncing)
+                    }
+                }
+            } else {
+                Text(KinemaCopy.playbillSyncSignedOut)
+                    .font(KinemaType.metadata)
+                    .foregroundStyle(KinemaTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear {
+            refreshState()
+            eventToken = EventBus.shared.subscribe { event in
+                switch event {
+                case .playbillUpdated, .playbillSynced:
+                    refreshState()
+                default:
+                    break
+                }
+            }
+        }
+        .onDisappear {
+            if let eventToken { EventBus.shared.unsubscribe(eventToken) }
+            eventToken = nil
+        }
+    }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        if isSyncing {
+            statusLine(systemImage: "arrow.clockwise", text: KinemaCopy.playbillSyncNow, color: accent)
+        } else if lastError != nil {
+            statusLine(systemImage: "exclamationmark.triangle.fill", text: KinemaCopy.playbillSyncFailed, color: .orange)
+        } else if pendingCount > 0 {
+            statusLine(
+                systemImage: "clock.arrow.circlepath",
+                text: "\(pendingCount) \(KinemaCopy.playbillSyncPending)",
+                color: .orange
+            )
+        } else if let lastSyncedAt {
+            statusLine(
+                systemImage: "checkmark.circle.fill",
+                text: "\(KinemaCopy.playbillSyncLastSynced) \(lastSyncedAt.formatted(.relative(presentation: .named)))",
+                color: accent
+            )
+        } else {
+            statusLine(systemImage: "clock", text: KinemaCopy.playbillSyncNever, color: KinemaTheme.secondaryText)
+        }
+    }
+
+    private func statusLine(systemImage: String, text: String, color: Color) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(KinemaType.metadata)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func refreshState() {
+        isSignedIn = KinemaAuthStore.isSignedIn
+        isSyncing = KinemaPlaybillSync.isSyncInProgress
+        pendingCount = KinemaPlaybillSync.pendingChangeCount
+        lastSyncedAt = KinemaPlaybillSync.lastSyncedAt
+        lastError = KinemaPlaybillSync.lastError
+    }
+
+    private func refresh() {
+        Task {
+            try? await KinemaPlaybillSync.refreshPlaybill()
+            refreshState()
+        }
+    }
+
+    private func retry() {
+        Task {
+            try? await KinemaPlaybillSync.retrySync()
+            refreshState()
+        }
     }
 }
 

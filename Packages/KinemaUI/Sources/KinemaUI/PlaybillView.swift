@@ -113,6 +113,9 @@ public struct PlaybillView: View {
     @State private var configured = PlaybillPreferencesStore.isConfigured
     @State private var connectivity = PlaybillConnectivity.shared
     @State private var pendingIdentificationCount = 0
+    @State private var syncErrorMessage: String?
+    @State private var syncPendingCount = 0
+    @State private var syncSignedIn = false
     @State private var statusToken: UUID?
     @State private var showFromAlert: CatalogEntry?
 
@@ -175,7 +178,8 @@ public struct PlaybillView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             masthead
-            if !connectivity.isOnline || pendingIdentificationCount > 0 || !configured {
+            if !connectivity.isOnline || pendingIdentificationCount > 0 || !configured
+                || syncErrorMessage != nil || (syncSignedIn && syncPendingCount > 0) {
                 offlineStatusStrip
             }
             sectionPicker
@@ -209,12 +213,19 @@ public struct PlaybillView: View {
 
     private func refreshOfflineStatus() {
         pendingIdentificationCount = PlaybillStore.pendingWatchResolutions().count
+        syncSignedIn = KinemaAuthStore.isSignedIn
+        syncErrorMessage = KinemaPlaybillSync.lastError
+        syncPendingCount = KinemaPlaybillSync.pendingChangeCount
+    }
+
+    private var syncNeedsAttention: Bool {
+        syncErrorMessage != nil || (syncSignedIn && syncPendingCount > 0)
     }
 
     private var offlineStatusStrip: some View {
         HStack(spacing: 9) {
-            Image(systemName: !connectivity.isOnline ? "wifi.slash" : (pendingIdentificationCount > 0 ? "exclamationmark.arrow.triangle.2.circlepath" : "person.crop.circle"))
-                .foregroundStyle(!connectivity.isOnline ? KinemaTheme.brass : KinemaTheme.secondaryText)
+            Image(systemName: !connectivity.isOnline ? "wifi.slash" : (pendingIdentificationCount > 0 || syncErrorMessage != nil ? "exclamationmark.arrow.triangle.2.circlepath" : (syncSignedIn && syncPendingCount > 0 ? "clock.arrow.circlepath" : "person.crop.circle")))
+                .foregroundStyle(!connectivity.isOnline || syncErrorMessage != nil ? KinemaTheme.brass : KinemaTheme.secondaryText)
             Text(statusMessage)
                 .font(KinemaType.metadata)
                 .foregroundStyle(KinemaTheme.secondaryText)
@@ -224,6 +235,15 @@ public struct PlaybillView: View {
                 Button("Retry") { Task { await PendingWatchResolver.retryAll() } }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+            } else if connectivity.isOnline && syncNeedsAttention {
+                Button(KinemaCopy.playbillRetrySync) {
+                    Task {
+                        try? await KinemaPlaybillSync.retrySync()
+                        refreshOfflineStatus()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             } else if !configured {
                 Button("Sign in") { viewModel.openPlaybillSettings() }
                     .buttonStyle(.bordered)
@@ -246,6 +266,12 @@ public struct PlaybillView: View {
         }
         if pendingIdentificationCount > 0 {
             return "\(pendingIdentificationCount) saved watch\(pendingIdentificationCount == 1 ? " needs" : "es need") title identification."
+        }
+        if let syncErrorMessage {
+            return "\(KinemaCopy.playbillSyncFailed) · \(syncErrorMessage)"
+        }
+        if syncSignedIn && syncPendingCount > 0 {
+            return "\(syncPendingCount) \(KinemaCopy.playbillSyncPending)."
         }
         return "Sign in to Kinema to discover and refresh titles. Saved watching data remains available."
     }

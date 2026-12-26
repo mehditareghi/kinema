@@ -79,6 +79,13 @@ public enum PlaybillStore {
 
     public static func saveShowMetadataSnapshot(_ snapshot: PlaybillShowMetadataSnapshot) {
         var db = load()
+        if let existing = db.showMetadataSnapshots[snapshot.showTargetID],
+           existing.tmdbShowID == snapshot.tmdbShowID,
+           existing.seasons == snapshot.seasons,
+           existing.deletedAt == snapshot.deletedAt {
+            // Identical metadata cache refresh — never queue a server push.
+            return
+        }
         db.showMetadataSnapshots[snapshot.showTargetID] = snapshot
         save(db)
         KinemaPlaybillSync.noteSnapshotChanged(snapshot.showTargetID)
@@ -835,7 +842,23 @@ public enum PlaybillStore {
     @discardableResult
     public static func upsertCatalog(_ entry: CatalogEntry) -> CatalogEntry {
         var db = load()
-        let resolved = db.catalog[entry.id].map { mergeCatalogEntry(existing: $0, incoming: entry) } ?? entry
+        let existing = db.catalog[entry.id]
+        let resolved = existing.map { mergeCatalogEntry(existing: $0, incoming: entry) } ?? entry
+        if let existing {
+            var comparable = resolved
+            comparable.cachedAt = existing.cachedAt
+            if comparable == existing {
+                // Only cachedAt changed — refresh locally without queueing a push.
+                if resolved.cachedAt != existing.cachedAt {
+                    var locallyUpdated = existing
+                    locallyUpdated.cachedAt = resolved.cachedAt
+                    db.catalog[entry.id] = locallyUpdated
+                    save(db, notifyRemote: false)
+                    return locallyUpdated
+                }
+                return existing
+            }
+        }
         db.catalog[entry.id] = resolved
         save(db)
         KinemaPlaybillSync.noteCatalogChanged(resolved.id)
